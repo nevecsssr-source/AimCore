@@ -1,0 +1,230 @@
+﻿using System.Drawing.Drawing2D;
+
+namespace AimCore;
+
+static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        if (args.Any(a => string.Equals(a, "--selftest", StringComparison.OrdinalIgnoreCase)))
+        {
+            SelfTest.Run();
+            return;
+        }
+
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.SetColorMode(SystemColorMode.Dark);
+
+        using var mutex = new Mutex(true, "AimCore_SingleInstance", out bool created);
+        if (!created) return;
+
+        AppConfig.Load();
+        Application.Run(new TrayContext());
+    }
+}
+
+sealed class TrayContext : ApplicationContext
+{
+    private readonly MainForm _form;
+    private readonly OverlayController _overlay;
+    private readonly NotifyIcon _tray;
+    private bool _quitting;
+
+    public TrayContext()
+    {
+        _overlay = new OverlayController();
+        _form = new MainForm(_overlay);
+        _overlay.NextSightRequested += _form.SelectNextSight;
+        _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Открыть настройки", null, (_, _) => ShowForm());
+        menu.Items.Add("Показать / скрыть прицел", null, (_, _) => _overlay.ToggleVisible());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Выход", null, (_, _) => Quit());
+
+        _tray = new NotifyIcon
+        {
+            Icon = AppIcon.Create(),
+            Text = "AimCore",
+            Visible = true,
+            ContextMenuStrip = menu
+        };
+        _tray.DoubleClick += (_, _) => ShowForm();
+
+        _form.FormClosing += (_, e) =>
+        {
+            if (!_quitting && e.CloseReason == CloseReason.UserClosing && AppConfig.CloseToTray)
+            {
+                e.Cancel = true;
+                _form.Hide();
+                _form.ShowInTaskbar = false;
+            }
+        };
+        _form.FormClosed += (_, _) => { if (!_quitting) Quit(); };
+        _form.Resize += (_, _) =>
+        {
+            if (_form.WindowState == FormWindowState.Minimized && AppConfig.MinimizeToTray)
+            {
+                _form.Hide();
+                _form.ShowInTaskbar = false;
+            }
+        };
+
+        if (AppConfig.StartMinimized)
+        {
+            _form.ShowInTaskbar = false;
+            _form.WindowState = FormWindowState.Minimized;
+        }
+        else
+        {
+            _form.Show();
+        }
+
+        _overlay.Start();
+    }
+
+    private void ShowForm()
+    {
+        _form.ShowInTaskbar = true;
+        _form.Show();
+        _form.WindowState = FormWindowState.Normal;
+        _form.Activate();
+    }
+
+    private void Quit()
+    {
+        if (_quitting) return;
+        _quitting = true;
+        _tray.Visible = false;
+        _tray.Dispose();
+        _overlay.Dispose();
+        ExitThread();
+    }
+}
+
+static class AppIcon
+{
+    public static Icon Create()
+    {
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.None;
+            g.Clear(Color.Transparent);
+            using var pen = new Pen(Color.White, 2f);
+            g.DrawLine(pen, 16, 4, 16, 12);
+            g.DrawLine(pen, 16, 20, 16, 28);
+            g.DrawLine(pen, 4, 16, 12, 16);
+            g.DrawLine(pen, 20, 16, 28, 16);
+            using var brush = new SolidBrush(Color.FromArgb(90, 170, 255));
+            g.FillRectangle(brush, 14, 14, 4, 4);
+        }
+        return Icon.FromHandle(bmp.GetHicon());
+    }
+}
+
+static class SelfTest
+{
+    public static void Run()
+    {
+        string logPath = Path.Combine(AppConfig.DataDir, "selftest.txt");
+        var log = new List<string>();
+        try
+        {
+            Directory.CreateDirectory(AppConfig.DataDir);
+            AppConfig.Load();
+            SightStore.EnsureDefaults();
+            var sights = SightStore.LoadAll();
+            if (sights.Count < SightStore.Defaults.Length)
+                throw new Exception("defaults missing: " + sights.Count);
+            log.Add("sights=" + sights.Count);
+
+            var first = sights[0];
+            first.Settings.Scale = 150;
+            SightStore.SaveSettings(first);
+            var reloaded = SightStore.LoadSettings(first.PngPath);
+            if (reloaded.Scale != 150) throw new Exception("settings roundtrip failed");
+            log.Add("settings roundtrip ok");
+
+            using (var img = new Bitmap(first.PngPath))
+            using (var frame = OverlayRenderer.Render(img, first.Settings, 512, 12))
+            {
+                int nonEmpty = 0;
+                for (int y = 0; y < 512; y += 4)
+                for (int x = 0; x < 512; x += 4)
+                    if (frame.GetPixel(x, y).A > 0) nonEmpty++;
+                if (nonEmpty == 0) throw new Exception("overlay render produced empty frame");
+                log.Add("overlay pixels=" + nonEmpty);
+                frame.Save(Path.Combine(AppConfig.DataDir, "selftest-frame.png"));
+            }
+
+            foreach (SightStyle style in Enum.GetValues<SightStyle>())
+                using (var b = SightGenerator.Generate(64, style, 2, 18, 4, 3, true, Color.White, Color.White, Color.Black))
+                    if (b.Width != 64) throw new Exception("generator failed for " + style);
+            log.Add("generator styles ok");
+
+            foreach (GenShape shape in Enum.GetValues<GenShape>())
+                using (var b = SightGenerator.GenerateCustom(64, new GenOptions
+                {
+                    Shape = shape, Size = 14, Scale = 1.5f, FillColor = Color.FromArgb(0, 255, 210),
+                    FillOpacity = 90, FillBlur = 1, OutlineThickness = 3, OutlineOpacity = 80, OutlineBlur = 1
+                }))
+                {
+                    bool any = false;
+                    for (int y = 0; y < 64 && !any; y++)
+                    for (int x = 0; x < 64; x++)
+                        if (b.GetPixel(x, y).A > 0) { any = true; break; }
+                    if (!any || b.Width != 64) throw new Exception("constructor failed for " + shape);
+                }
+            using (var dot = SightGenerator.GenerateCustom(64, new GenOptions { Shape = GenShape.Dot, Size = 16, FillColor = Color.Cyan, OutlineColor = Color.Black, OutlineThickness = 2 }))
+            {
+                var center = dot.GetPixel(32, 32);
+                var edge = dot.GetPixel(15, 32);
+                if (center.A < 250 || center.R > 10 || center.B < 240 || edge.R > 10 || edge.A < 200)
+                    throw new Exception("constructor dot/outline render failed");
+            }
+            log.Add("constructor generator ok");
+
+            string inner = "{\"queries\":[{\"state\":{\"data\":{\"current_page\":1,\"total_pages\":2,\"total_count\":31,\"results\":[{\"publishedfileid\":\"123\",\"title\":\"test.png\",\"search_text\":\"\",\"subscriptions\":5,\"favorited\":2,\"preview_url\":\"https://example.invalid/p.png\",\"tags\":[{\"tag\":\"Cross\"}]}]}}}]}";
+            string outer = "{\"renderContext\":{\"queryData\":" + System.Text.Json.JsonSerializer.Serialize(inner) + "}}";
+            var wpage = SteamWorkshop.ParsePage("<script type=\"application/json\" id=\"valve-ssr-data\">" + outer + "</script>");
+            if (wpage.Items.Count != 1 || wpage.Items[0].Id != "123" || wpage.Items[0].Title != "test.png" ||
+                wpage.Items[0].Subs != 5 || wpage.Items[0].Tags.Length != 1 || wpage.Total != 31 || wpage.TotalPages != 2)
+                throw new Exception("workshop parser failed");
+            using (var tiny = new Bitmap(8, 8))
+            using (var ms = new MemoryStream())
+            {
+                tiny.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                byte[] png = ms.ToArray();
+                string ws1 = SteamWorkshop.ImportBytes(png, "ws-test", "123");
+                string ws2 = SteamWorkshop.ImportBytes(png, "ws-other-name", "123");
+                if (ws1 != ws2 || SightStore.LoadSettings(ws1).WorkshopId != "123")
+                    throw new Exception("workshop import failed");
+                SightStore.SaveSettings(ws1, new SightSettings());
+                string ws3 = SteamWorkshop.ImportBytes(png, "ws-test", "456");
+                if (ws3 != ws1 || SightStore.LoadSettings(ws1).WorkshopId != "456" ||
+                    Directory.GetFiles(SightStore.CrosshairDir, "ws-test-*").Length != 0)
+                    throw new Exception("workshop identical file adopt failed");
+                File.Delete(ws1);
+                File.Delete(Path.ChangeExtension(ws1, ".json"));
+            }
+            log.Add("workshop ok");
+
+            AppConfig.Save();
+            AppConfig.Load();
+            log.Add("config roundtrip ok");
+
+            File.WriteAllText(logPath, "SELFTEST OK\n" + string.Join('\n', log) + "\n");
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(logPath, "SELFTEST FAIL\n" + ex + "\n");
+        }
+    }
+}
+
+

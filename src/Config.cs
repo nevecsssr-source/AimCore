@@ -1,0 +1,146 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.Win32;
+
+namespace AimCore;
+
+sealed class IniFile
+{
+    private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
+
+    public string Get(string key, string def = "")
+        => _values.TryGetValue(key, out var v) ? v : def;
+
+    public int GetInt(string key, int def)
+        => int.TryParse(Get(key), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : def;
+
+    public bool GetBool(string key, bool def) => GetInt(key, def ? 1 : 0) != 0;
+
+    public void Set(string key, string value) => _values[key] = value ?? "";
+    public void Set(string key, int value) => _values[key] = value.ToString(CultureInfo.InvariantCulture);
+    public void Set(string key, bool value) => _values[key] = value ? "1" : "0";
+
+    public static IniFile Load(string path)
+    {
+        var ini = new IniFile();
+        if (!File.Exists(path)) return ini;
+        foreach (var raw in File.ReadAllLines(path))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
+            int eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+            ini.Set(line[..eq].Trim(), line[(eq + 1)..].Trim());
+        }
+        return ini;
+    }
+
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var sb = new StringBuilder();
+        foreach (var kv in _values.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            sb.Append(kv.Key).Append(" = ").Append(kv.Value).Append('\n');
+        File.WriteAllText(path, sb.ToString());
+    }
+}
+
+static class AppConfig
+{
+    public static string DataDir => Path.Combine(AppContext.BaseDirectory, "data");
+    public static string ConfigPath => Path.Combine(DataDir, "config.ini");
+    public static string BlacklistPath => Path.Combine(DataDir, "blacklist.txt");
+    public static string WhitelistPath => Path.Combine(DataDir, "whitelist.txt");
+
+    public static bool Autostart;
+    public static bool StartMinimized;
+    public static bool MinimizeToTray;
+    public static bool CloseToTray = true;
+    public static int DisplayIndex;
+    public static bool WhitelistMode;
+    public static double SightSplitRatio = 0.63;
+    public static string SightName = "cross-dot.png";
+    public static int[] SwitchKeys = Array.Empty<int>();
+    public static List<string> Blacklist = new();
+    public static List<string> Whitelist = new();
+
+    private static readonly string[] DefaultBlacklist =
+    {
+        "chrome.exe", "firefox.exe", "msedge.exe", "opera.exe", "obs64.exe",
+        "winword.exe", "excel.exe", "powerpnt.exe", "photoshop.exe", "setup.exe",
+        "skype.exe", "battle.net.exe", "launcher.exe", "updaterui.exe",
+        "bethesdanetlauncher.exe", "gtavlauncher.exe", "gamenet.ui.exe",
+        "mpc-hc64.exe", "adobe premiere pro.exe"
+    };
+
+    public static void Load()
+    {
+        Directory.CreateDirectory(DataDir);
+        var ini = IniFile.Load(ConfigPath);
+        Autostart = ini.GetBool("app.autostart", false);
+        StartMinimized = ini.GetBool("app.start_minimized", false);
+        MinimizeToTray = ini.GetBool("app.minimize_tray", false);
+        CloseToTray = ini.GetBool("app.close_to_tray", true);
+        DisplayIndex = ini.GetInt("app.display_num", 0);
+        WhitelistMode = ini.GetBool("app.whitelist_mode", false);
+        if (double.TryParse(ini.Get("ui.sight_split", "0.63"), NumberStyles.Float, CultureInfo.InvariantCulture, out double split)
+            && split >= 0.25 && split <= 0.8)
+            SightSplitRatio = split;
+        SightName = ini.Get("sight.name", "cross-dot.png");
+        SwitchKeys = ParseKeys(ini.Get("hotkey.switch", ""));
+        Blacklist = ReadList(BlacklistPath, DefaultBlacklist);
+        Whitelist = ReadList(WhitelistPath, Array.Empty<string>());
+    }
+
+    public static void Save()
+    {
+        var ini = new IniFile();
+        ini.Set("app.autostart", Autostart);
+        ini.Set("app.start_minimized", StartMinimized);
+        ini.Set("app.minimize_tray", MinimizeToTray);
+        ini.Set("app.close_to_tray", CloseToTray);
+        ini.Set("app.display_num", DisplayIndex);
+        ini.Set("app.whitelist_mode", WhitelistMode);
+        ini.Set("ui.sight_split", SightSplitRatio.ToString("0.###", CultureInfo.InvariantCulture));
+        ini.Set("sight.name", SightName);
+        ini.Set("hotkey.switch", string.Join(",", SwitchKeys));
+        ini.Save(ConfigPath);
+        File.WriteAllLines(BlacklistPath, Blacklist);
+        File.WriteAllLines(WhitelistPath, Whitelist);
+    }
+
+    public static void ApplyAutostart()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            if (key == null) return;
+            if (Autostart)
+                key.SetValue("AimCore", "\"" + Application.ExecutablePath + "\"");
+            else
+                key.DeleteValue("AimCore", throwOnMissingValue: false);
+            key.DeleteValue("MyHudSight", throwOnMissingValue: false);
+        }
+        catch
+        {
+            // Autostart is best effort; a locked registry key must not kill the app.
+        }
+    }
+
+    public static int[] ParseKeys(string s)
+        => (s ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => int.TryParse(p.Trim(), out var v) ? v : -1)
+            .Where(v => v > 0).ToArray();
+
+    private static List<string> ReadList(string path, IEnumerable<string> defaults)
+    {
+        if (!File.Exists(path))
+            File.WriteAllLines(path, defaults);
+        return File.ReadAllLines(path)
+            .Select(l => l.Trim().ToLowerInvariant())
+            .Where(l => l.Length > 0)
+            .Distinct()
+            .ToList();
+    }
+}
