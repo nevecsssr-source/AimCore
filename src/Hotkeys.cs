@@ -40,7 +40,7 @@ sealed class HotkeyBox : Control
         BackColor = Theme.Control;
         ForeColor = Theme.Text;
         Height = 26;
-        Text = "Не назначено";
+        Text = Loc.T("Не назначено", "Not assigned");
     }
 
     [Browsable(false)]
@@ -99,7 +99,7 @@ sealed class HotkeyBox : Control
 
     private void UpdateText(bool fire)
     {
-        Text = _keys.Count == 0 ? "Не назначено" : string.Join(" + ", _keys.Select(KeyNames.Name));
+        Text = _keys.Count == 0 ? Loc.T("Не назначено", "Not assigned") : string.Join(" + ", _keys.Select(KeyNames.Name));
         Invalidate();
         if (fire) KeysChanged?.Invoke(this, EventArgs.Empty);
     }

@@ -58,6 +58,7 @@ static class AppConfig
     public static bool CloseToTray = true;
     public static int DisplayIndex;
     public static bool WhitelistMode;
+    public static string Language = "";
     public static double SightSplitRatio = 0.63;
     public static string SightName = "cross-dot.png";
     public static int[] SwitchKeys = Array.Empty<int>();
@@ -83,6 +84,7 @@ static class AppConfig
         CloseToTray = ini.GetBool("app.close_to_tray", true);
         DisplayIndex = ini.GetInt("app.display_num", 0);
         WhitelistMode = ini.GetBool("app.whitelist_mode", false);
+        Language = ini.Get("app.language", "");
         if (double.TryParse(ini.Get("ui.sight_split", "0.63"), NumberStyles.Float, CultureInfo.InvariantCulture, out double split)
             && split >= 0.25 && split <= 0.8)
             SightSplitRatio = split;
@@ -101,6 +103,7 @@ static class AppConfig
         ini.Set("app.close_to_tray", CloseToTray);
         ini.Set("app.display_num", DisplayIndex);
         ini.Set("app.whitelist_mode", WhitelistMode);
+        ini.Set("app.language", Language);
         ini.Set("ui.sight_split", SightSplitRatio.ToString("0.###", CultureInfo.InvariantCulture));
         ini.Set("sight.name", SightName);
         ini.Set("hotkey.switch", string.Join(",", SwitchKeys));

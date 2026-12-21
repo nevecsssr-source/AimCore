@@ -245,7 +245,7 @@ sealed class WorkshopList : Control
         var strip = new Rectangle(tileRect.X, tileRect.Bottom - stripH, tileRect.Width, stripH);
         using (var sb = new SolidBrush(Color.FromArgb(190, 18, 18, 22)))
             g.FillRectangle(sb, strip);
-        string title = (Library.Contains(it.Id) ? "✓ " : "") + (it.Title.Length > 0 ? it.Title : "Без названия");
+        string title = (Library.Contains(it.Id) ? "✓ " : "") + (it.Title.Length > 0 ? it.Title : Loc.T("Без названия", "Untitled"));
         TextRenderer.DrawText(g, title, Font, new Rectangle(strip.X + 5, strip.Y, strip.Width - 10, strip.Height),
             selected ? Color.White : Theme.Text,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

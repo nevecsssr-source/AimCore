@@ -172,25 +172,25 @@ sealed class EditorForm : Form
     public string SavedPath { get; private set; }
     public string SavedName => SavedPath == null ? null : Path.GetFileName(SavedPath);
 
-    private static readonly (GenShape Shape, string Name)[] ShapeDefs =
+    private static (GenShape Shape, string Name)[] ShapeDefs => new[]
     {
-        (GenShape.Cross, "Крест"),
-        (GenShape.CrossArrows, "Крест со стрелками"),
-        (GenShape.FourDots, "Четыре точки"),
-        (GenShape.Diamond, "Ромб"),
-        (GenShape.Star, "Звезда"),
-        (GenShape.Circle, "Круг"),
-        (GenShape.DashedSquare, "Пунктирный квадрат"),
-        (GenShape.Square, "Квадрат"),
-        (GenShape.Ring, "Кольцо"),
-        (GenShape.Dot, "Точка"),
-        (GenShape.Arc, "Дуга")
+        (GenShape.Cross, Loc.T("Крест", "Cross")),
+        (GenShape.CrossArrows, Loc.T("Крест со стрелками", "Cross with arrows")),
+        (GenShape.FourDots, Loc.T("Четыре точки", "Four dots")),
+        (GenShape.Diamond, Loc.T("Ромб", "Diamond")),
+        (GenShape.Star, Loc.T("Звезда", "Star")),
+        (GenShape.Circle, Loc.T("Круг", "Circle")),
+        (GenShape.DashedSquare, Loc.T("Пунктирный квадрат", "Dashed square")),
+        (GenShape.Square, Loc.T("Квадрат", "Square")),
+        (GenShape.Ring, Loc.T("Кольцо", "Ring")),
+        (GenShape.Dot, Loc.T("Точка", "Dot")),
+        (GenShape.Arc, Loc.T("Дуга", "Arc"))
     };
 
     public EditorForm(string path)
     {
         _initialPath = path;
-        Text = path == null ? "AimCore — редактор" : "AimCore — редактор: " + Path.GetFileName(path);
+        Text = path == null ? Loc.T("AimCore — редактор", "AimCore — editor") : Loc.T("AimCore — редактор: ", "AimCore — editor: ") + Path.GetFileName(path);
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(1040, 740);
         MinimumSize = new Size(820, 580);
@@ -228,23 +228,23 @@ sealed class EditorForm : Form
             Padding = new Padding(8, 7, 8, 7), WrapContents = false
         };
         _toolButtons = new List<(FlatButton Button, EditorTool Tool)>();
-        AddTool(top, "Кисть", EditorTool.Pen);
-        AddTool(top, "Ластик", EditorTool.Eraser);
-        AddTool(top, "Пипетка", EditorTool.Picker);
+        AddTool(top, Loc.T("Кисть", "Pen"), EditorTool.Pen);
+        AddTool(top, Loc.T("Ластик", "Eraser"), EditorTool.Eraser);
+        AddTool(top, Loc.T("Пипетка", "Picker"), EditorTool.Picker);
         SelectTool(EditorTool.Pen);
 
-        _undoBtn = AddButton(top, "Отменить", Undo);
-        _redoBtn = AddButton(top, "Повторить", Redo);
-        AddButton(top, "−", () => { _canvas.SetZoom(_canvas.Zoom - 2); _zoomLabel.Text = "Масштаб: " + _canvas.Zoom + "x"; });
-        AddButton(top, "+", () => { _canvas.SetZoom(_canvas.Zoom + 2); _zoomLabel.Text = "Масштаб: " + _canvas.Zoom + "x"; });
-        _zoomLabel = new Label { Text = "Масштаб: 10x", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(4, 8, 8, 0) };
+        _undoBtn = AddButton(top, Loc.T("Отменить", "Undo"), Undo);
+        _redoBtn = AddButton(top, Loc.T("Повторить", "Redo"), Redo);
+        AddButton(top, "−", () => { _canvas.SetZoom(_canvas.Zoom - 2); _zoomLabel.Text = Loc.T("Масштаб: ", "Zoom: ") + _canvas.Zoom + "x"; });
+        AddButton(top, "+", () => { _canvas.SetZoom(_canvas.Zoom + 2); _zoomLabel.Text = Loc.T("Масштаб: ", "Zoom: ") + _canvas.Zoom + "x"; });
+        _zoomLabel = new Label { Text = Loc.T("Масштаб: 10x", "Zoom: 10x"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(4, 8, 8, 0) };
         top.Controls.Add(_zoomLabel);
 
         _sizeCombo = new ComboBox { Width = 70, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(8, 6, 4, 0) };
         _sizeCombo.Items.AddRange(new object[] { "32", "64", "128", "256" });
         _sizeCombo.SelectedIndex = 1;
         top.Controls.Add(_sizeCombo);
-        AddButton(top, "Новый холст", NewCanvas);
+        AddButton(top, Loc.T("Новый холст", "New canvas"), NewCanvas);
 
         var canvasPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(10) };
         _canvas.Location = new Point(10, 10);
@@ -257,11 +257,11 @@ sealed class EditorForm : Form
             Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.LeftToRight,
             BackColor = Theme.TopBar, Padding = new Padding(10, 8, 10, 8), WrapContents = false
         };
-        bottom.Controls.Add(new Label { Text = "Имя:", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 7, 6, 0) });
+        bottom.Controls.Add(new Label { Text = Loc.T("Имя:", "Name:"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 7, 6, 0) });
         _nameBox = new TextBox { Width = 220, Margin = new Padding(0, 4, 8, 0), Text = path == null ? "new-crosshair" : Path.GetFileNameWithoutExtension(path) };
         bottom.Controls.Add(_nameBox);
-        AddButton(bottom, "Сохранить", () => Save(true), accent: true);
-        AddButton(bottom, "Отмена", () => { _dirty = false; DialogResult = DialogResult.Cancel; Close(); });
+        AddButton(bottom, Loc.T("Сохранить", "Save"), () => Save(true), accent: true);
+        AddButton(bottom, Loc.T("Отмена", "Cancel"), () => { _dirty = false; DialogResult = DialogResult.Cancel; Close(); });
 
         Controls.Add(canvasPanel);
         Controls.Add(gen);
@@ -312,14 +312,15 @@ sealed class EditorForm : Form
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Surface };
         panel.Controls.Add(flow);
 
-        flow.Controls.Add(new Label { Text = "Конструктор", AutoSize = true, ForeColor = Theme.Text, Font = new Font("Segoe UI Semibold", 10f), Margin = new Padding(0, 0, 0, 2) });
-        _shapeLabel = new Label { Text = "Форма: Точка", AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 0, 0, 4) };
+        flow.Controls.Add(new Label { Text = Loc.T("Конструктор", "Constructor"), AutoSize = true, ForeColor = Theme.Text, Font = new Font("Segoe UI Semibold", 10f), Margin = new Padding(0, 0, 0, 2) });
+        _shapeLabel = new Label { Text = Loc.T("Форма: Точка", "Shape: Dot"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 0, 0, 4) };
         flow.Controls.Add(_shapeLabel);
 
         var grid = new Panel { Width = W, Height = 120, Margin = new Padding(0, 0, 0, 2), BackColor = Theme.Surface };
-        for (int i = 0; i < ShapeDefs.Length; i++)
+        var shapeDefs = ShapeDefs;
+        for (int i = 0; i < shapeDefs.Length; i++)
         {
-            var def = ShapeDefs[i];
+            var def = shapeDefs[i];
             var b = new ShapeButton
             {
                 Shape = def.Shape,
@@ -337,43 +338,43 @@ sealed class EditorForm : Form
         int canvas = _canvas.Canvas?.Width ?? 64;
         int maxSize = Math.Max(1, canvas / 2 - 1);
         _size = Number(1, maxSize, Math.Clamp(canvas / 5, 1, maxSize));
-        flow.Controls.Add(Row("Размер", _size, W, "px"));
+        flow.Controls.Add(Row(Loc.T("Размер", "Size"), _size, W, "px"));
 
-        flow.Controls.Add(Section("Заливка"));
-        AddColorRow(flow, "Цвет", Color.White, true, W);
+        flow.Controls.Add(Section(Loc.T("Заливка", "Fill")));
+        AddColorRow(flow, Loc.T("Цвет", "Color"), Color.White, true, W);
         _fillOpacity = Number(0, 100, 100);
-        flow.Controls.Add(Row("Непрозрачность", _fillOpacity, W, "%"));
+        flow.Controls.Add(Row(Loc.T("Непрозрачность", "Opacity"), _fillOpacity, W, "%"));
         _fillBlur = Number(0, 32, 0);
-        flow.Controls.Add(Row("Размытие", _fillBlur, W, "px"));
+        flow.Controls.Add(Row(Loc.T("Размытие", "Blur"), _fillBlur, W, "px"));
 
-        flow.Controls.Add(Section("Контур"));
-        AddColorRow(flow, "Цвет", Color.Black, false, W);
+        flow.Controls.Add(Section(Loc.T("Контур", "Outline")));
+        AddColorRow(flow, Loc.T("Цвет", "Color"), Color.Black, false, W);
         _outlineOpacity = Number(0, 100, 100);
-        flow.Controls.Add(Row("Непрозрачность", _outlineOpacity, W, "%"));
+        flow.Controls.Add(Row(Loc.T("Непрозрачность", "Opacity"), _outlineOpacity, W, "%"));
         _outlineThickness = Number(0, 32, 2);
-        flow.Controls.Add(Row("Толщина", _outlineThickness, W, "px"));
+        flow.Controls.Add(Row(Loc.T("Толщина", "Thickness"), _outlineThickness, W, "px"));
         _outlineBlur = Number(0, 32, 0);
-        flow.Controls.Add(Row("Размытие", _outlineBlur, W, "px"));
+        flow.Controls.Add(Row(Loc.T("Размытие", "Blur"), _outlineBlur, W, "px"));
 
-        flow.Controls.Add(Section("Трансформ"));
+        flow.Controls.Add(Section(Loc.T("Трансформ", "Transform")));
         _offsetX = Number(-256, 256, 0);
-        flow.Controls.Add(Row("Поз. X", _offsetX, W));
+        flow.Controls.Add(Row(Loc.T("Поз. X", "Pos. X"), _offsetX, W));
         _offsetY = Number(-256, 256, 0);
-        flow.Controls.Add(Row("Поз. Y", _offsetY, W));
+        flow.Controls.Add(Row(Loc.T("Поз. Y", "Pos. Y"), _offsetY, W));
         _scale = new NumericUpDown { Minimum = 0.1m, Maximum = 8m, DecimalPlaces = 1, Increment = 0.1m, Value = 1m, Width = 150 };
-        flow.Controls.Add(Row("Масштаб", _scale, W, "x"));
+        flow.Controls.Add(Row(Loc.T("Масштаб", "Scale"), _scale, W, "x"));
 
-        var genBtn = new FlatButton { Text = "Сгенерировать", Width = W, Height = 30, Margin = new Padding(0, 8, 0, 0) };
+        var genBtn = new FlatButton { Text = Loc.T("Сгенерировать", "Generate"), Width = W, Height = 30, Margin = new Padding(0, 8, 0, 0) };
         genBtn.Click += (_, _) => Generate();
         flow.Controls.Add(genBtn);
 
         flow.Controls.Add(new Label
         {
-            Text = "ЛКМ — рисовать, ПКМ — стирать.\nCtrl+Z / Ctrl+Y — отмена и повтор.\nЗелёный крест — центр экрана.",
+            Text = Loc.T("ЛКМ — рисовать, ПКМ — стирать.\nCtrl+Z / Ctrl+Y — отмена и повтор.\nЗелёный крест — центр экрана.", "LMB — draw, RMB — erase.\nCtrl+Z / Ctrl+Y — undo and redo.\nGreen cross — screen center."),
             AutoSize = false, Width = W, Height = 56, ForeColor = Theme.Dim, Margin = new Padding(0, 10, 0, 0)
         });
 
-        SelectShape(GenShape.Dot, "Точка", false);
+        SelectShape(GenShape.Dot, Loc.T("Точка", "Dot"), false);
         foreach (var n in new[] { _size, _scale, _offsetX, _offsetY, _fillOpacity, _fillBlur, _outlineOpacity, _outlineThickness, _outlineBlur })
             n.ValueChanged += (_, _) => { if (!_genBusy) Generate(); };
         return panel;
@@ -448,7 +449,7 @@ sealed class EditorForm : Form
     private void SelectShape(GenShape shape, string name, bool generate)
     {
         _shape = shape;
-        _shapeLabel.Text = "Форма: " + name;
+        _shapeLabel.Text = Loc.T("Форма: ", "Shape: ") + name;
         foreach (var b in _shapeButtons)
         {
             b.Selected = b.Shape == shape;
@@ -541,7 +542,7 @@ sealed class EditorForm : Form
             if (name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
             if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
-                MessageBox.Show(this, "Введите корректное имя файла.", "AimCore",
+                MessageBox.Show(this, Loc.T("Введите корректное имя файла.", "Enter a valid file name."), "AimCore",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
@@ -549,7 +550,7 @@ sealed class EditorForm : Form
             string target = Path.Combine(SightStore.CrosshairDir, name + ".png");
             if (File.Exists(target) && !string.Equals(target, _initialPath, StringComparison.OrdinalIgnoreCase))
             {
-                if (MessageBox.Show(this, "Файл уже существует. Перезаписать?", "AimCore",
+                if (MessageBox.Show(this, Loc.T("Файл уже существует. Перезаписать?", "The file already exists. Overwrite?"), "AimCore",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                     return false;
             }
@@ -581,7 +582,7 @@ sealed class EditorForm : Form
     {
         if (_dirty && !_saving && DialogResult != DialogResult.OK)
         {
-            var r = MessageBox.Show(this, "Сохранить изменения?", "AimCore",
+            var r = MessageBox.Show(this, Loc.T("Сохранить изменения?", "Save changes?"), "AimCore",
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (r == DialogResult.Cancel) { e.Cancel = true; return; }
             if (r == DialogResult.Yes && !Save(false)) { e.Cancel = true; return; }
@@ -610,7 +611,7 @@ sealed class InputDialog : Form
         _box = new TextBox { Text = initial, Location = new Point(12, 36), Width = 316 };
         Controls.Add(_box);
         var ok = new FlatButton { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(172, 76), Width = 74, Height = 28, Tag = "accent" };
-        var cancel = new FlatButton { Text = "Отмена", DialogResult = DialogResult.Cancel, Location = new Point(254, 76), Width = 74, Height = 28 };
+        var cancel = new FlatButton { Text = Loc.T("Отмена", "Cancel"), DialogResult = DialogResult.Cancel, Location = new Point(254, 76), Width = 74, Height = 28 };
         Controls.Add(ok);
         Controls.Add(cancel);
         AcceptButton = ok;

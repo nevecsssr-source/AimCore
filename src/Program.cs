@@ -22,57 +22,39 @@ static class Program
         if (!created) return;
 
         AppConfig.Load();
+        if (AppConfig.Language.Length == 0)
+        {
+            using var langDialog = new LanguageDialog();
+            if (langDialog.ShowDialog() != DialogResult.OK) return;
+            AppConfig.Language = langDialog.SelectedLanguage;
+            AppConfig.Save();
+        }
+        Loc.Set(AppConfig.Language);
         Application.Run(new TrayContext());
     }
 }
 
 sealed class TrayContext : ApplicationContext
 {
-    private readonly MainForm _form;
+    private MainForm _form;
     private readonly OverlayController _overlay;
     private readonly NotifyIcon _tray;
+    private readonly ContextMenuStrip _menu = new();
     private bool _quitting;
 
     public TrayContext()
     {
         _overlay = new OverlayController();
-        _form = new MainForm(_overlay);
-        _overlay.NextSightRequested += _form.SelectNextSight;
-        _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
-
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Открыть настройки", null, (_, _) => ShowForm());
-        menu.Items.Add("Показать / скрыть прицел", null, (_, _) => _overlay.ToggleVisible());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Выход", null, (_, _) => Quit());
-
         _tray = new NotifyIcon
         {
             Icon = AppIcon.Create(),
             Text = "AimCore",
             Visible = true,
-            ContextMenuStrip = menu
+            ContextMenuStrip = _menu
         };
         _tray.DoubleClick += (_, _) => ShowForm();
-
-        _form.FormClosing += (_, e) =>
-        {
-            if (!_quitting && e.CloseReason == CloseReason.UserClosing && AppConfig.CloseToTray)
-            {
-                e.Cancel = true;
-                _form.Hide();
-                _form.ShowInTaskbar = false;
-            }
-        };
-        _form.FormClosed += (_, _) => { if (!_quitting) Quit(); };
-        _form.Resize += (_, _) =>
-        {
-            if (_form.WindowState == FormWindowState.Minimized && AppConfig.MinimizeToTray)
-            {
-                _form.Hide();
-                _form.ShowInTaskbar = false;
-            }
-        };
+        AttachForm(new MainForm(_overlay, 0));
+        _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
 
         if (AppConfig.StartMinimized)
         {
@@ -85,6 +67,53 @@ sealed class TrayContext : ApplicationContext
         }
 
         _overlay.Start();
+    }
+
+    private void AttachForm(MainForm form)
+    {
+        _form = form;
+        _overlay.NextSightRequested += form.SelectNextSight;
+        form.LanguageChanged += (_, _) => ReloadForLanguage();
+        form.FormClosing += (_, e) =>
+        {
+            if (!_quitting && e.CloseReason == CloseReason.UserClosing && AppConfig.CloseToTray)
+            {
+                e.Cancel = true;
+                form.Hide();
+                form.ShowInTaskbar = false;
+            }
+        };
+        form.FormClosed += (_, _) => { if (!_quitting && form == _form) Quit(); };
+        form.Resize += (_, _) =>
+        {
+            if (form.WindowState == FormWindowState.Minimized && AppConfig.MinimizeToTray)
+            {
+                form.Hide();
+                form.ShowInTaskbar = false;
+            }
+        };
+
+        _menu.Items.Clear();
+        _menu.Items.Add(Loc.T("Открыть настройки", "Open settings"), null, (_, _) => ShowForm());
+        _menu.Items.Add(Loc.T("Показать / скрыть прицел", "Show / hide crosshair"), null, (_, _) => _overlay.ToggleVisible());
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(Loc.T("Выход", "Exit"), null, (_, _) => Quit());
+    }
+
+    // Окно и меню трея пересобираются на новом языке; приложение продолжает работать.
+    private void ReloadForLanguage()
+    {
+        var old = _form;
+        bool wasVisible = old.Visible;
+        _overlay.NextSightRequested -= old.SelectNextSight;
+        Loc.Set(AppConfig.Language);
+        AttachForm(new MainForm(_overlay, 2));
+        old.Dispose();
+        if (wasVisible)
+        {
+            _form.Show();
+            _form.Activate();
+        }
     }
 
     private void ShowForm()
@@ -214,8 +243,17 @@ static class SelfTest
             }
             log.Add("workshop ok");
 
+            string originalLanguage = AppConfig.Language;
+            AppConfig.Language = Loc.English;
             AppConfig.Save();
             AppConfig.Load();
+            if (AppConfig.Language != Loc.English) throw new Exception("language roundtrip failed");
+            Loc.Set(AppConfig.Language);
+            if (Loc.T("Выход", "Exit") != "Exit") throw new Exception("localization failed");
+            Loc.Set(Loc.Russian);
+            if (Loc.T("Выход", "Exit") != "Выход") throw new Exception("localization failed");
+            AppConfig.Language = originalLanguage;
+            AppConfig.Save();
             log.Add("config roundtrip ok");
 
             File.WriteAllText(logPath, "SELFTEST OK\n" + string.Join('\n', log) + "\n");

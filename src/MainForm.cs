@@ -113,7 +113,9 @@ sealed class MainForm : Form
     private bool _splitDragging;
     private CancellationTokenSource _wsPreviewCts;
 
-    public MainForm(OverlayController overlay)
+    public event EventHandler LanguageChanged;
+
+    public MainForm(OverlayController overlay, int startPage = 0)
     {
         _overlay = overlay;
         Text = "AimCore";
@@ -134,7 +136,7 @@ sealed class MainForm : Form
         }
         Controls.Add(host);
         Controls.Add(BuildSidebar());
-        ShowPage(0);
+        ShowPage(startPage);
 
         RefreshSights(AppConfig.SightName);
         _switchKeys.Value = AppConfig.SwitchKeys;
@@ -149,13 +151,13 @@ sealed class MainForm : Form
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true, BackColor = Bg, Padding = new Padding(4, 4, 4, 0)
         };
-        AddToolBtn(actions, "Создать", true, () => RunEditor(null));
-        AddToolBtn(actions, "Импорт", false, ImportSight);
-        AddToolBtn(actions, "Изменить", false, () => { if (_current != null) RunEditor(_current.PngPath); });
-        AddToolBtn(actions, "Удалить", false, DeleteSight);
-        AddToolBtn(actions, "Переименовать", false, RenameSight);
-        _favBtn = AddToolBtn(actions, "В избранное", false, ToggleFavorite);
-        AddToolBtn(actions, "Стандартные", false, () => { SightStore.EnsureDefaults(); RefreshSights(_current?.PngPath); });
+        AddToolBtn(actions, Loc.T("Создать", "Create"), true, () => RunEditor(null));
+        AddToolBtn(actions, Loc.T("Импорт", "Import"), false, ImportSight);
+        AddToolBtn(actions, Loc.T("Изменить", "Edit"), false, () => { if (_current != null) RunEditor(_current.PngPath); });
+        AddToolBtn(actions, Loc.T("Удалить", "Delete"), false, DeleteSight);
+        AddToolBtn(actions, Loc.T("Переименовать", "Rename"), false, RenameSight);
+        _favBtn = AddToolBtn(actions, Loc.T("В избранное", "Add to favorites"), false, ToggleFavorite);
+        AddToolBtn(actions, Loc.T("Стандартные", "Defaults"), false, () => { SightStore.EnsureDefaults(); RefreshSights(_current?.PngPath); });
         return actions;
     }
 
@@ -175,15 +177,15 @@ sealed class MainForm : Form
             Font = new Font("Segoe UI Semibold", 12f), ForeColor = TextCol,
             TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0)
         });
-        stack.Controls.Add(SectionLabel("БИБЛИОТЕКА"));
-        stack.Controls.Add(NavButton("Прицел", 0));
+        stack.Controls.Add(SectionLabel(Loc.T("БИБЛИОТЕКА", "LIBRARY")));
+        stack.Controls.Add(NavButton(Loc.T("Прицел", "Crosshair"), 0));
         stack.Controls.Add(Divider());
         stack.Controls.Add(SectionLabel("STEAM"));
-        stack.Controls.Add(NavButton("Мастерская", 1));
+        stack.Controls.Add(NavButton(Loc.T("Мастерская", "Workshop"), 1));
         stack.Controls.Add(Divider());
-        stack.Controls.Add(SectionLabel("ПРИЛОЖЕНИЕ"));
-        stack.Controls.Add(NavButton("Опции", 2));
-        stack.Controls.Add(NavButton("Информация", 3));
+        stack.Controls.Add(SectionLabel(Loc.T("ПРИЛОЖЕНИЕ", "APPLICATION")));
+        stack.Controls.Add(NavButton(Loc.T("Опции", "Options"), 2));
+        stack.Controls.Add(NavButton(Loc.T("Информация", "About"), 3));
 
         side.Controls.Add(stack);
         return side;
@@ -234,7 +236,7 @@ sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Не удалось открыть редактор:\n" + ex.Message, "AimCore",
+            MessageBox.Show(this, Loc.T("Не удалось открыть редактор:\n", "Could not open the editor:\n") + ex.Message, "AimCore",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -242,6 +244,7 @@ sealed class MainForm : Form
     private void ShowPage(int index)
     {
         for (int i = 0; i < _pages.Length; i++) _pages[i].Visible = i == index;
+        if (index == 0) ApplySightSplit();
         for (int i = 0; i < _navButtons.Length; i++)
         {
             _navButtons[i].Tag = i == index ? "accent" : "nav";
@@ -266,7 +269,6 @@ sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        _split.Panel2MinSize = 410;
         _splitReady = true;
         ApplySightSplit();
     }
@@ -278,11 +280,17 @@ sealed class MainForm : Form
         int usable = _split.Width - _split.SplitterWidth;
         if (usable <= 0) return;
         int minLeft = _split.Panel1MinSize;
-        int maxLeft = Math.Max(minLeft, usable - _split.Panel2MinSize);
+        // вкладка прицела может быть ещё не разложена (старт с другой страницы), тогда ширины для Panel2MinSize нет
+        if (usable < minLeft + 410) return;
+        int maxLeft = Math.Max(minLeft, usable - 410);
         int dist = Math.Clamp((int)Math.Round(usable * AppConfig.SightSplitRatio), minLeft, maxLeft);
-        if (_split.SplitterDistance == dist) return;
         _applyingSplit = true;
-        try { _split.SplitterDistance = dist; } catch { }
+        try
+        {
+            if (_split.SplitterDistance != dist) _split.SplitterDistance = dist;
+            if (_split.Panel2MinSize != 410) _split.Panel2MinSize = 410;
+        }
+        catch { }
         finally { _applyingSplit = false; }
     }
 
@@ -344,7 +352,7 @@ sealed class MainForm : Form
         _list.SelectedIndexChanged += (_, _) => OnSightSelected();
         _favOnly = new CheckBox
         {
-            Text = "Только избранные",
+            Text = Loc.T("Только избранные", "Favorites only"),
             Dock = DockStyle.Top,
             Height = 26,
             ForeColor = TextCol
@@ -371,7 +379,7 @@ sealed class MainForm : Form
         _offY = Num(-2000, 2000, 0, 1);
         _leanAngle = Num(0, 90, 30, 1);
 
-        _tint = new CheckBox { Text = "Включить", AutoSize = true, ForeColor = TextCol };
+        _tint = new CheckBox { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
         _tintBtn = new FlatButton { Width = 32, Height = 22, Radius = 4, BackColor = Color.White, Tag = Color.White };
         _tintBtn.Click += (_, _) => PickTint();
         var tintRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = PanelBg };
@@ -380,24 +388,24 @@ sealed class MainForm : Form
 
         _visKeys = new HotkeyBox { Width = 190 };
         _visMode = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
-        _visMode.Items.AddRange(new object[] { "По нажатию", "Удержание", "Инверсия удержания" });
+        _visMode.Items.AddRange(new object[] { Loc.T("По нажатию", "Toggle"), Loc.T("Удержание", "Hold"), Loc.T("Инверсия удержания", "Inverse hold") });
         _visMode.SelectedIndex = 0;
 
-        _lean = new CheckBox { Text = "Наклон прицела", AutoSize = true, ForeColor = TextCol };
+        _lean = new CheckBox { Text = Loc.T("Наклон прицела", "Tilt crosshair"), AutoSize = true, ForeColor = TextCol };
         _leanLeft = new HotkeyBox { Width = 190 };
         _leanRight = new HotkeyBox { Width = 190 };
 
-        Row(table, "Масштаб, %", _scale);
-        Row(table, "Смещение X", _offX);
-        Row(table, "Смещение Y", _offY);
-        Row(table, "Цветовая маска", tintRow);
-        Row(table, "Клавиша видимости", _visKeys);
-        Row(table, "Режим видимости", _visMode);
+        Row(table, Loc.T("Масштаб, %", "Scale, %"), _scale);
+        Row(table, Loc.T("Смещение X", "Offset X"), _offX);
+        Row(table, Loc.T("Смещение Y", "Offset Y"), _offY);
+        Row(table, Loc.T("Цветовая маска", "Color tint"), tintRow);
+        Row(table, Loc.T("Клавиша видимости", "Visibility key"), _visKeys);
+        Row(table, Loc.T("Режим видимости", "Visibility mode"), _visMode);
         Row(table, "", _lean);
-        Row(table, "Угол наклона", _leanAngle);
-        Row(table, "Наклон влево", _leanLeft);
-        Row(table, "Наклон вправо", _leanRight);
-        var reset = new FlatButton { Text = "Сбросить настройки прицела", AutoSize = true, MinimumSize = new Size(0, 28), Padding = new Padding(8, 2, 8, 2) };
+        Row(table, Loc.T("Угол наклона", "Tilt angle"), _leanAngle);
+        Row(table, Loc.T("Наклон влево", "Tilt left"), _leanLeft);
+        Row(table, Loc.T("Наклон вправо", "Tilt right"), _leanRight);
+        var reset = new FlatButton { Text = Loc.T("Сбросить настройки прицела", "Reset crosshair settings"), AutoSize = true, MinimumSize = new Size(0, 28), Padding = new Padding(8, 2, 8, 2) };
         reset.Click += (_, _) => ResetSightSettings();
         Row(table, "", reset);
 
@@ -516,7 +524,7 @@ sealed class MainForm : Form
         AppConfig.SightName = s.Name + ".png";
         AppConfig.Save();
         _title.Text = s.Name;
-        if (_favBtn != null) _favBtn.Text = s.Settings.Favorite ? "Из избранного" : "В избранное";
+        if (_favBtn != null) _favBtn.Text = s.Settings.Favorite ? Loc.T("Из избранного", "Remove from favorites") : Loc.T("В избранное", "Add to favorites");
         LoadControls();
         _overlay.SetSight(s);
         _preview.SetSight(s.PngPath, s.Settings);
@@ -572,14 +580,14 @@ sealed class MainForm : Form
         else
         {
             _current = null;
-            _title.Text = "Нет прицелов";
+            _title.Text = Loc.T("Нет прицелов", "No crosshairs");
             _preview.SetSight(null, null);
         }
     }
 
     private void ImportSight()
     {
-        using var ofd = new OpenFileDialog { Filter = "PNG изображение|*.png" };
+        using var ofd = new OpenFileDialog { Filter = Loc.T("PNG изображение|*.png", "PNG image|*.png") };
         if (ofd.ShowDialog(this) != DialogResult.OK) return;
         Directory.CreateDirectory(SightStore.CrosshairDir);
         string name = Path.GetFileNameWithoutExtension(ofd.FileName);
@@ -595,7 +603,7 @@ sealed class MainForm : Form
     private void DeleteSight()
     {
         if (_current == null) return;
-        if (MessageBox.Show(this, "Удалить прицел \"" + _current.Name + "\"?", "AimCore",
+        if (MessageBox.Show(this, Loc.T("Удалить прицел \"" + _current.Name + "\"?", "Delete crosshair \"" + _current.Name + "\"?"), "AimCore",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
@@ -604,7 +612,7 @@ sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Не удалось удалить: " + ex.Message, "AimCore",
+            MessageBox.Show(this, Loc.T("Не удалось удалить: ", "Could not delete: ") + ex.Message, "AimCore",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -615,17 +623,17 @@ sealed class MainForm : Form
     private void RenameSight()
     {
         if (_current == null) return;
-        string name = InputDialog.Show(this, "Переименовать", "Новое имя:", _current.Name);
+        string name = InputDialog.Show(this, Loc.T("Переименовать", "Rename"), Loc.T("Новое имя:", "New name:"), _current.Name);
         if (string.IsNullOrWhiteSpace(name) || name == _current.Name) return;
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
-            MessageBox.Show(this, "Недопустимое имя.", "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, Loc.T("Недопустимое имя.", "Invalid name."), "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         string target = Path.Combine(SightStore.CrosshairDir, name + ".png");
         if (File.Exists(target))
         {
-            MessageBox.Show(this, "Такое имя уже занято.", "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, Loc.T("Такое имя уже занято.", "That name is already taken."), "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         try
@@ -637,7 +645,7 @@ sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, "Не удалось переименовать: " + ex.Message, "AimCore",
+            MessageBox.Show(this, Loc.T("Не удалось переименовать: ", "Could not rename: ") + ex.Message, "AimCore",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -681,7 +689,7 @@ sealed class MainForm : Form
 
         var top = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Bg };
         var searchBox = new Panel { Location = new Point(0, 6), Size = new Size(230, 28), BackColor = Theme.Control };
-        _wsSearch = new TextBox { Location = new Point(8, 5), Width = 214, BorderStyle = BorderStyle.None, PlaceholderText = "Поиск по названию…" };
+        _wsSearch = new TextBox { Location = new Point(8, 5), Width = 214, BorderStyle = BorderStyle.None, PlaceholderText = Loc.T("Поиск по названию…", "Search by name…") };
         searchBox.Click += (_, _) => _wsSearch.Focus();
         searchBox.Controls.Add(_wsSearch);
         _wsSearch.KeyDown += (_, e) =>
@@ -690,10 +698,10 @@ sealed class MainForm : Form
             e.SuppressKeyPress = true;
             LoadWorkshopPage(1);
         };
-        var find = new FlatButton { Text = "Найти", Location = new Point(238, 5), Size = new Size(76, 30), Tag = "accent" };
+        var find = new FlatButton { Text = Loc.T("Найти", "Search"), Location = new Point(238, 5), Size = new Size(76, 30), Tag = "accent" };
         find.Click += (_, _) => LoadWorkshopPage(1);
         _wsSort = new ComboBox { Location = new Point(326, 8), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
-        _wsSort.Items.AddRange(new object[] { "Популярные за неделю", "Лучшие за всё время", "Новые" });
+        _wsSort.Items.AddRange(new object[] { Loc.T("Популярные за неделю", "Popular this week"), Loc.T("Лучшие за всё время", "Top of all time"), Loc.T("Новые", "Newest") });
         _wsSort.SelectedIndex = 0;
         _wsSort.SelectedIndexChanged += (_, _) => { if (_wsLoaded) LoadWorkshopPage(1); };
         _wsStatus = new Label
@@ -713,7 +721,7 @@ sealed class MainForm : Form
         _wsInfo = new Label
         {
             Dock = DockStyle.Bottom, Height = 22, ForeColor = Dim, BackColor = Bg,
-            AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Text = "Выберите прицел в каталоге."
+            AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Text = Loc.T("Выберите прицел в каталоге.", "Select a crosshair in the catalog.")
         };
 
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 42, BackColor = Bg };
@@ -722,7 +730,7 @@ sealed class MainForm : Form
         _wsPage = new Label
         {
             Location = new Point(42, 6), Size = new Size(178, 30), ForeColor = Dim,
-            TextAlign = ContentAlignment.MiddleCenter, Text = "Стр. —"
+            TextAlign = ContentAlignment.MiddleCenter, Text = Loc.T("Стр. —", "Page —")
         };
         _wsPrev.Click += (_, _) => { if (_wsData != null && _wsData.Page > 1) LoadWorkshopPage(_wsData.Page - 1); };
         _wsNext.Click += (_, _) => { if (_wsData != null && _wsData.Page < _wsData.TotalPages) LoadWorkshopPage(_wsData.Page + 1); };
@@ -737,9 +745,9 @@ sealed class MainForm : Form
             WrapContents = false, BackColor = WsSelectedBack
         };
         var actionFont = new Font("Segoe UI", 8.25f);
-        _wsImportSteam = new FlatButton { Text = "Импорт из Steam", Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4) };
-        _wsOpen = new FlatButton { Text = "Открыть в Steam", Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Enabled = false };
-        _wsDownload = new FlatButton { Text = "Скачать в библиотеку", Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Tag = "accent", Enabled = false };
+        _wsImportSteam = new FlatButton { Text = Loc.T("Импорт из Steam", "Import from Steam"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4) };
+        _wsOpen = new FlatButton { Text = Loc.T("Открыть в Steam", "Open in Steam"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Enabled = false };
+        _wsDownload = new FlatButton { Text = Loc.T("Скачать в библиотеку", "Download to library"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Tag = "accent", Enabled = false };
         _wsImportSteam.Click += (_, _) => ImportFromSteam();
         _wsOpen.Click += (_, _) => OpenSelectedInSteam();
         _wsDownload.Click += (_, _) => DownloadSelectedWorkshop();
@@ -774,7 +782,7 @@ sealed class MainForm : Form
         _wsLoaded = true;
         string search = _wsSearch.Text.Trim();
         string sort = _wsSort.SelectedIndex == 1 ? "toprated" : _wsSort.SelectedIndex == 2 ? "mostrecent" : "trend";
-        SetWorkshopStatus("Загрузка каталога…", false);
+        SetWorkshopStatus(Loc.T("Загрузка каталога…", "Loading catalog…"), false);
         _wsSearch.Enabled = false;
         _wsSort.Enabled = false;
         _wsPrev.Enabled = false;
@@ -786,7 +794,7 @@ sealed class MainForm : Form
             _wsData = data;
             ShowWorkshopItems(data, cts.Token);
             UpdateWorkshopNav();
-            SetWorkshopStatus(data.Items.Count == 0 ? "Ничего не найдено" : "", false);
+            SetWorkshopStatus(data.Items.Count == 0 ? Loc.T("Ничего не найдено", "Nothing found") : "", false);
         }
         catch (OperationCanceledException)
         {
@@ -795,8 +803,8 @@ sealed class MainForm : Form
         catch (Exception ex)
         {
             if (IsDisposed || version != _wsVersion) return;
-            SetWorkshopStatus("Не удалось загрузить: " + ex.Message, true);
-            if (_wsData == null) _wsInfo.Text = "Каталог недоступен. Проверьте подключение к интернету и нажмите «Найти».";
+            SetWorkshopStatus(Loc.T("Не удалось загрузить: ", "Failed to load: ") + ex.Message, true);
+            if (_wsData == null) _wsInfo.Text = Loc.T("Каталог недоступен. Проверьте подключение к интернету и нажмите «Найти».", "Catalog is unavailable. Check your internet connection and click \"Search\".");
         }
         finally
         {
@@ -1004,9 +1012,10 @@ sealed class MainForm : Form
         bool has = _wsData != null;
         _wsPrev.Enabled = has && _wsData.Page > 1;
         _wsNext.Enabled = has && _wsData.Page < _wsData.TotalPages;
-        _wsPage.Text = !has ? "Стр. —"
-            : _wsData.Total == 0 ? "Ничего не найдено"
-            : $"Стр. {Math.Max(1, _wsData.Page)} из {Math.Max(1, _wsData.TotalPages)}  ({_wsData.Total:N0})";
+        _wsPage.Text = !has ? Loc.T("Стр. —", "Page —")
+            : _wsData.Total == 0 ? Loc.T("Ничего не найдено", "Nothing found")
+            : Loc.T($"Стр. {Math.Max(1, _wsData.Page)} из {Math.Max(1, _wsData.TotalPages)}  ({_wsData.Total:N0})",
+                    $"Page {Math.Max(1, _wsData.Page)} of {Math.Max(1, _wsData.TotalPages)}  ({_wsData.Total:N0})");
     }
 
     private void SetWorkshopStatus(string text, bool error)
@@ -1031,12 +1040,12 @@ sealed class MainForm : Form
         _wsOpen.Enabled = has;
         if (!has)
         {
-            _wsInfo.Text = _wsData != null && _wsData.Items.Count == 0 ? "" : "Выберите прицел в каталоге.";
+            _wsInfo.Text = _wsData != null && _wsData.Items.Count == 0 ? "" : Loc.T("Выберите прицел в каталоге.", "Select a crosshair in the catalog.");
             return;
         }
-        var parts = new List<string> { it.Title, "Подписок: " + it.Subs.ToString("N0"), "В избранном: " + it.Favs.ToString("N0") };
-        if (it.Tags.Length > 0) parts.Add("Теги: " + string.Join(", ", it.Tags));
-        if (_wsLibrary.Contains(it.Id)) parts.Add("Уже в библиотеке");
+        var parts = new List<string> { it.Title, Loc.T("Подписок: ", "Subscriptions: ") + it.Subs.ToString("N0"), Loc.T("В избранном: ", "Favorites: ") + it.Favs.ToString("N0") };
+        if (it.Tags.Length > 0) parts.Add(Loc.T("Теги: ", "Tags: ") + string.Join(", ", it.Tags));
+        if (_wsLibrary.Contains(it.Id)) parts.Add(Loc.T("Уже в библиотеке", "Already in library"));
         _wsInfo.Text = string.Join("  ·  ", parts);
     }
 
@@ -1051,7 +1060,7 @@ sealed class MainForm : Form
     {
         if (_wsList.SelectedItem is not WorkshopItem it) return;
         _wsDownload.Enabled = false;
-        SetWorkshopStatus("Скачивание: " + it.Title, false);
+        SetWorkshopStatus(Loc.T("Скачивание: ", "Downloading: ") + it.Title, false);
         try
         {
             string path = await SteamWorkshop.ImportItemAsync(it);
@@ -1059,11 +1068,11 @@ sealed class MainForm : Form
             RefreshSights(path);
             ApplyWorkshopMarks();
             OnWorkshopSelected();
-            SetWorkshopStatus("Добавлено в библиотеку: " + Path.GetFileNameWithoutExtension(path), false);
+            SetWorkshopStatus(Loc.T("Добавлено в библиотеку: ", "Added to library: ") + Path.GetFileNameWithoutExtension(path), false);
         }
         catch (Exception ex)
         {
-            if (!IsDisposed) SetWorkshopStatus("Не удалось скачать: " + ex.Message, true);
+            if (!IsDisposed) SetWorkshopStatus(Loc.T("Не удалось скачать: ", "Download failed: ") + ex.Message, true);
         }
         finally
         {
@@ -1074,7 +1083,7 @@ sealed class MainForm : Form
     private void OpenSelectedInSteam()
     {
         if (_wsList.SelectedItem is not WorkshopItem it) return;
-        if (!SteamWorkshop.OpenInSteam(it.Id)) SetWorkshopStatus("Не удалось открыть Steam.", true);
+        if (!SteamWorkshop.OpenInSteam(it.Id)) SetWorkshopStatus(Loc.T("Не удалось открыть Steam.", "Could not open Steam."), true);
     }
 
     private void ImportFromSteam()
@@ -1082,13 +1091,13 @@ sealed class MainForm : Form
         var paths = SteamWorkshop.ImportDownloaded();
         if (paths.Count == 0)
         {
-            SetWorkshopStatus("В Steam нет скачанных прицелов HudSight.", false);
+            SetWorkshopStatus(Loc.T("В Steam нет скачанных прицелов HudSight.", "No downloaded HudSight crosshairs found in Steam."), false);
             return;
         }
         RefreshSights(paths[^1]);
         ApplyWorkshopMarks();
         OnWorkshopSelected();
-        SetWorkshopStatus("Импортировано из Steam: " + paths.Count, false);
+        SetWorkshopStatus(Loc.T("Импортировано из Steam: ", "Imported from Steam: ") + paths.Count, false);
     }
 
     private Panel BuildOptionsTab()
@@ -1103,19 +1112,37 @@ sealed class MainForm : Form
             BackColor = Bg
         };
 
-        var launch = Group("Запуск", 420);
-        var cbAuto = Check("Запускать вместе с Windows", AppConfig.Autostart);
+        var langGroup = Group(Loc.T("Язык", "Language"), 420);
+        langGroup.Height = 68;
+        langGroup.Controls.Add(new Label { Text = Loc.T("Язык интерфейса:", "Interface language:"), AutoSize = true, ForeColor = Dim, Location = new Point(10, 34) });
+        var langCombo = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(170, 30) };
+        langCombo.Items.AddRange(new object[] { "Русский", "English" });
+        langCombo.SelectedIndex = Loc.IsEnglish ? 1 : 0;
+        langCombo.SelectedIndexChanged += (_, _) =>
+        {
+            string lang = langCombo.SelectedIndex == 1 ? Loc.English : Loc.Russian;
+            if (lang == Loc.Lang) return;
+            AppConfig.Language = lang;
+            AppConfig.Save();
+            // отложенно: пересборка окна уничтожает сам ComboBox, который сейчас в обработчике
+            BeginInvoke(new Action(() => LanguageChanged?.Invoke(this, EventArgs.Empty)));
+        };
+        langGroup.Controls.Add(langCombo);
+        flow.Controls.Add(langGroup);
+
+        var launch = Group(Loc.T("Запуск", "Startup"), 420);
+        var cbAuto = Check(Loc.T("Запускать вместе с Windows", "Launch with Windows"), AppConfig.Autostart);
         cbAuto.CheckedChanged += (_, _) =>
         {
             AppConfig.Autostart = cbAuto.Checked;
             AppConfig.ApplyAutostart();
             AppConfig.Save();
         };
-        var cbMin = Check("Запускать свёрнутым", AppConfig.StartMinimized);
+        var cbMin = Check(Loc.T("Запускать свёрнутым", "Start minimized"), AppConfig.StartMinimized);
         cbMin.CheckedChanged += (_, _) => { AppConfig.StartMinimized = cbMin.Checked; AppConfig.Save(); };
-        var cbMinTray = Check("Сворачивать в трей", AppConfig.MinimizeToTray);
+        var cbMinTray = Check(Loc.T("Сворачивать в трей", "Minimize to tray"), AppConfig.MinimizeToTray);
         cbMinTray.CheckedChanged += (_, _) => { AppConfig.MinimizeToTray = cbMinTray.Checked; AppConfig.Save(); };
-        var cbCloseTray = Check("Закрывать в трей", AppConfig.CloseToTray);
+        var cbCloseTray = Check(Loc.T("Закрывать в трей", "Close to tray"), AppConfig.CloseToTray);
         cbCloseTray.CheckedChanged += (_, _) => { AppConfig.CloseToTray = cbCloseTray.Checked; AppConfig.Save(); };
         launch.Controls.Add(cbAuto);
         launch.Controls.Add(cbMin);
@@ -1130,14 +1157,14 @@ sealed class MainForm : Form
         }
         launch.Height = 138;
 
-        var screenGroup = Group("Экран", 420);
+        var screenGroup = Group(Loc.T("Экран", "Display"), 420);
         screenGroup.Height = 68;
-        screenGroup.Controls.Add(new Label { Text = "Монитор для оверлея:", AutoSize = true, ForeColor = Dim, Location = new Point(10, 34) });
+        screenGroup.Controls.Add(new Label { Text = Loc.T("Монитор для оверлея:", "Overlay monitor:"), AutoSize = true, ForeColor = Dim, Location = new Point(10, 34) });
         _displayCombo = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(170, 30) };
         for (int i = 0; i < Screen.AllScreens.Length; i++)
         {
             var b = Screen.AllScreens[i].Bounds;
-            _displayCombo.Items.Add("Экран " + (i + 1) + " (" + b.Width + "x" + b.Height + ")");
+            _displayCombo.Items.Add(Loc.T("Экран ", "Display ") + (i + 1) + " (" + b.Width + "x" + b.Height + ")");
         }
         _displayCombo.SelectedIndex = Math.Clamp(AppConfig.DisplayIndex, 0, Math.Max(0, _displayCombo.Items.Count - 1));
         _displayCombo.SelectedIndexChanged += (_, _) =>
@@ -1148,7 +1175,7 @@ sealed class MainForm : Form
         };
         screenGroup.Controls.Add(_displayCombo);
 
-        var switchGroup = Group("Смена прицела", 420);
+        var switchGroup = Group(Loc.T("Смена прицела", "Crosshair switching"), 420);
         _switchKeys = new HotkeyBox { Width = 260 };
         _switchKeys.KeysChanged += (_, _) =>
         {
@@ -1156,22 +1183,22 @@ sealed class MainForm : Form
             AppConfig.Save();
             _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
         };
-        switchGroup.Controls.Add(new Label { Text = "Горячая клавиша переключения на следующий прицел:", AutoSize = true, ForeColor = Dim, Location = new Point(10, 28) });
+        switchGroup.Controls.Add(new Label { Text = Loc.T("Горячая клавиша переключения на следующий прицел:", "Hotkey to switch to the next crosshair:"), AutoSize = true, ForeColor = Dim, Location = new Point(10, 28) });
         _switchKeys.Location = new Point(10, 52);
         switchGroup.Controls.Add(_switchKeys);
         switchGroup.Height = 90;
 
-        var procGroup = Group("Списки процессов", 560);
-        _rbBlack = new RadioButton { Text = "Чёрный список", AutoSize = true, Checked = !AppConfig.WhitelistMode, Location = new Point(10, 28), ForeColor = TextCol };
-        _rbWhite = new RadioButton { Text = "Белый список", AutoSize = true, Checked = AppConfig.WhitelistMode, Location = new Point(150, 28), ForeColor = TextCol };
+        var procGroup = Group(Loc.T("Списки процессов", "Process lists"), 560);
+        _rbBlack = new RadioButton { Text = Loc.T("Чёрный список", "Blacklist"), AutoSize = true, Checked = !AppConfig.WhitelistMode, Location = new Point(10, 28), ForeColor = TextCol };
+        _rbWhite = new RadioButton { Text = Loc.T("Белый список", "Whitelist"), AutoSize = true, Checked = AppConfig.WhitelistMode, Location = new Point(150, 28), ForeColor = TextCol };
         _rbBlack.CheckedChanged += (_, _) => { if (_rbBlack.Checked) { AppConfig.WhitelistMode = false; AppConfig.Save(); ReloadProcList(); _overlay.ApplySettings(); } };
         _rbWhite.CheckedChanged += (_, _) => { if (_rbWhite.Checked) { AppConfig.WhitelistMode = true; AppConfig.Save(); ReloadProcList(); _overlay.ApplySettings(); } };
         _procLabel = new Label { AutoSize = true, ForeColor = Dim, Location = new Point(10, 54) };
         _procList = new ListBox { Location = new Point(10, 76), Size = new Size(520, 150), BackColor = Bg, ForeColor = TextCol, BorderStyle = BorderStyle.None };
         _procCombo = new ComboBox { Location = new Point(10, 234), Width = 300, DropDownStyle = ComboBoxStyle.DropDown };
-        AddOptBtn(procGroup, "Добавить", 320, 234, AddProc);
-        AddOptBtn(procGroup, "Удалить", 410, 234, RemoveProc);
-        AddOptBtn(procGroup, "Обновить", 320, 270, FillProcCombo);
+        AddOptBtn(procGroup, Loc.T("Добавить", "Add"), 320, 234, AddProc);
+        AddOptBtn(procGroup, Loc.T("Удалить", "Remove"), 410, 234, RemoveProc);
+        AddOptBtn(procGroup, Loc.T("Обновить", "Refresh"), 320, 270, FillProcCombo);
         procGroup.Controls.Add(_rbBlack);
         procGroup.Controls.Add(_rbWhite);
         procGroup.Controls.Add(_procLabel);
@@ -1206,8 +1233,8 @@ sealed class MainForm : Form
     {
         var list = AppConfig.WhitelistMode ? AppConfig.Whitelist : AppConfig.Blacklist;
         _procLabel.Text = AppConfig.WhitelistMode
-            ? "Прицел виден только в перечисленных процессах:"
-            : "Прицел скрыт в перечисленных процессах:";
+            ? Loc.T("Прицел виден только в перечисленных процессах:", "Crosshair is visible only in the listed processes:")
+            : Loc.T("Прицел скрыт в перечисленных процессах:", "Crosshair is hidden in the listed processes:");
         _procList.BeginUpdate();
         _procList.Items.Clear();
         foreach (var p in list) _procList.Items.Add(p);
@@ -1269,20 +1296,35 @@ sealed class MainForm : Form
             Text =
                 "AimCore\n" +
                 "made by Cryx & OpenCode\n\n" +
-                "Свободная реализация оверлея прицела без демо-ограничений и водяных знаков.\n\n" +
-                "Возможности:\n" +
-                "  • прозрачный оверлей поверх окон и безрамочных игр;\n" +
-                "  • библиотека прицелов, импорт PNG, избранное;\n" +
-                "  • каталог Steam Workshop: поиск, скачивание и импорт прицелов;\n" +
-                "  • редактор пикселей с разметкой центра экрана и генератор прицелов;\n" +
-                "  • масштаб, смещение, цветовая маска, наклон;\n" +
-                "  • горячие клавиши видимости и смены прицела;\n" +
-                "  • чёрный и белый списки процессов;\n" +
-                "  • автозапуск, трей, выбор монитора.\n\n" +
-                "Оверлей работает в оконном и безрамочном режиме, а также в полноэкранном режиме\n" +
-                "с включёнными оптимизациями полноэкранного режима (Fullscreen Optimizations).\n" +
-                "Для эксклюзивного полноэкранного режима переключите игру в безрамочное окно.\n\n" +
-                "Файлы настроек и прицелов находятся в папке data рядом с программой."
+                Loc.T(
+                    "Свободная реализация оверлея прицела без демо-ограничений и водяных знаков.\n\n" +
+                    "Возможности:\n" +
+                    "  • прозрачный оверлей поверх окон и безрамочных игр;\n" +
+                    "  • библиотека прицелов, импорт PNG, избранное;\n" +
+                    "  • каталог Steam Workshop: поиск, скачивание и импорт прицелов;\n" +
+                    "  • редактор пикселей с разметкой центра экрана и генератор прицелов;\n" +
+                    "  • масштаб, смещение, цветовая маска, наклон;\n" +
+                    "  • горячие клавиши видимости и смены прицела;\n" +
+                    "  • чёрный и белый списки процессов;\n" +
+                    "  • автозапуск, трей, выбор монитора.\n\n" +
+                    "Оверлей работает в оконном и безрамочном режиме, а также в полноэкранном режиме\n" +
+                    "с включёнными оптимизациями полноэкранного режима (Fullscreen Optimizations).\n" +
+                    "Для эксклюзивного полноэкранного режима переключите игру в безрамочное окно.\n\n" +
+                    "Файлы настроек и прицелов находятся в папке data рядом с программой.",
+                    "A free crosshair overlay with no demo limits and no watermarks.\n\n" +
+                    "Features:\n" +
+                    "  • transparent overlay over windows and borderless games;\n" +
+                    "  • crosshair library, PNG import, favorites;\n" +
+                    "  • Steam Workshop catalog: search, download and import crosshairs;\n" +
+                    "  • pixel editor with a screen center guide and a crosshair generator;\n" +
+                    "  • scale, offset, color tint, tilt;\n" +
+                    "  • visibility hotkeys and crosshair switching;\n" +
+                    "  • black and white process lists;\n" +
+                    "  • autostart, tray, monitor selection.\n\n" +
+                    "The overlay works in windowed and borderless modes, and in fullscreen mode\n" +
+                    "with Fullscreen Optimizations enabled.\n" +
+                    "For exclusive fullscreen, switch the game to borderless windowed mode.\n\n" +
+                    "Settings and crosshair files are stored in the data folder next to the program.")
         };
         page.Controls.Add(text);
         return page;

@@ -50,15 +50,15 @@ static class SteamWorkshop
     {
         var page = new WorkshopPage();
         int idIdx = html.IndexOf("id=\"valve-ssr-data\"", StringComparison.Ordinal);
-        if (idIdx < 0) throw new InvalidDataException("Steam вернул неожиданную страницу.");
+        if (idIdx < 0) throw new InvalidDataException(Loc.T("Steam вернул неожиданную страницу.", "Steam returned an unexpected page."));
         int start = html.IndexOf('>', idIdx);
         int end = start < 0 ? -1 : html.IndexOf("</script>", start, StringComparison.Ordinal);
-        if (start < 0 || end < 0) throw new InvalidDataException("Steam вернул неожиданную страницу.");
+        if (start < 0 || end < 0) throw new InvalidDataException(Loc.T("Steam вернул неожиданную страницу.", "Steam returned an unexpected page."));
 
         using var doc = JsonDocument.Parse(html[(start + 1)..end]);
         if (!doc.RootElement.TryGetProperty("renderContext", out var rc) ||
             !rc.TryGetProperty("queryData", out var qdEl) || qdEl.ValueKind != JsonValueKind.String)
-            throw new InvalidDataException("В ответе Steam нет данных каталога.");
+            throw new InvalidDataException(Loc.T("В ответе Steam нет данных каталога.", "Steam response has no catalog data."));
 
         using var qdoc = JsonDocument.Parse(qdEl.GetString()!);
         if (!qdoc.RootElement.TryGetProperty("queries", out var queries)) return page;
@@ -237,7 +237,7 @@ static class SteamWorkshop
         string local = DownloadedPngs(item.Id).FirstOrDefault();
         if (local != null) return ImportFile(local, item.Title, item.Id);
         if (string.IsNullOrWhiteSpace(item.PreviewUrl))
-            throw new InvalidOperationException("У элемента нет изображения для скачивания.");
+            throw new InvalidOperationException(Loc.T("У элемента нет изображения для скачивания.", "This item has no image to download."));
         byte[] bytes = await Http.GetByteArrayAsync(item.PreviewUrl, ct).ConfigureAwait(false);
         return ImportBytes(bytes, item.Title, item.Id);
     }
