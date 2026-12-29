@@ -12,6 +12,13 @@ sealed class SightSettings
     public int OffsetY { get; set; }
     public bool TintEnabled { get; set; }
     public string TintColor { get; set; } = "#FFFFFF";
+    public bool GlowEnabled { get; set; }
+    public int GlowColorMode { get; set; } // 0 = crosshair color, 1 = custom
+    public string GlowColor { get; set; } = "#FF4FD8";
+    public int GlowLength { get; set; } = 20;
+    public int GlowSaturation { get; set; } = 100;
+    public int GlowBrightness { get; set; } = 100;
+    public int GlowOpacity { get; set; } = 85;
     public int[] VisKeys { get; set; } = { 0xDC };
     public int VisMode { get; set; } // 0 toggle, 1 hold, 2 inverse hold
     public bool LeanEnabled { get; set; }

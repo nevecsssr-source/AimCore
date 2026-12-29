@@ -215,9 +215,10 @@ sealed class EditorForm : Form
         _canvas.StrokeStarted += PushUndo;
         _canvas.Picked += c =>
         {
+            c = Color.FromArgb(255, c.R, c.G, c.B);
             _color1.BackColor = c;
             _color1.Tag = c;
-            _fillHex.Text = Hex(c);
+            _fillHex.Text = ColorCode.ToHex(c);
             _canvas.PenColor = c;
             SelectTool(EditorTool.Pen);
         };
@@ -380,8 +381,6 @@ sealed class EditorForm : Form
         return panel;
     }
 
-    private static string Hex(Color c) => "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
-
     private static Label Section(string text) => new()
     {
         Text = text, AutoSize = true, ForeColor = Theme.Text,
@@ -416,7 +415,7 @@ sealed class EditorForm : Form
         var swatch = new FlatButton { Width = 52, Height = 23, Radius = 4, BackColor = color, Tag = color };
         var hex = new Label
         {
-            Text = Hex(color), AutoSize = false, Width = 100, Height = 23, ForeColor = Theme.Dim,
+            Text = ColorCode.ToHex(color), AutoSize = false, Width = 100, Height = 23, ForeColor = Theme.Dim,
             TextAlign = ContentAlignment.MiddleLeft, Location = new Point(60, 0)
         };
         var holder = new Panel { Width = width - 124, Height = 23 };
@@ -435,12 +434,14 @@ sealed class EditorForm : Form
         }
         swatch.Click += (_, _) =>
         {
-            using var dlg = new ColorDialog { Color = (Color)(swatch.Tag ?? Color.White), FullOpen = true };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            swatch.BackColor = dlg.Color;
-            swatch.Tag = dlg.Color;
-            hex.Text = Hex(dlg.Color);
-            if (fill) _canvas.PenColor = dlg.Color;
+            var picked = ColorPickerForm.Pick(this, (Color)(swatch.Tag ?? Color.White));
+            if (picked == null) return;
+            Color pickedColor = picked.Value;
+            Color opaque = Color.FromArgb(255, pickedColor.R, pickedColor.G, pickedColor.B);
+            swatch.BackColor = opaque;
+            swatch.Tag = opaque;
+            hex.Text = ColorCode.ToHex(opaque);
+            if (fill) _canvas.PenColor = pickedColor;
             Generate();
         };
         flow.Controls.Add(Row(label, holder, width));

@@ -23,6 +23,7 @@ static class OverlayRenderer
             if (angle != 0) g.RotateTransform(angle);
             var dest = new[] { new PointF(-w / 2, -h / 2), new PointF(w / 2, -h / 2), new PointF(-w / 2, h / 2) };
             var srcRect = new RectangleF(0, 0, source.Width, source.Height);
+            if (s.GlowEnabled) DrawGlow(g, source, s, scale);
             if (s.TintEnabled)
             {
                 using var ia = TintAttributes(ParseColor(s.TintColor));
@@ -41,6 +42,165 @@ static class OverlayRenderer
     {
         try { return ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(hex) ? "#FFFFFF" : hex); }
         catch { return Color.White; }
+    }
+
+    // Glow color: the crosshair's own (tinted) color or a custom pick, then saturation/brightness scaled in percent.
+    public static Color ResolveGlowColor(Bitmap source, SightSettings s)
+    {
+        Color baseColor = s.GlowColorMode == 1
+            ? ParseColor(s.GlowColor)
+            : DominantColor(source, s.TintEnabled ? ParseColor(s.TintColor) : (Color?)null);
+        float sat = Math.Clamp(s.GlowSaturation, 0, 200) / 100f;
+        float val = Math.Clamp(s.GlowBrightness, 0, 200) / 100f;
+        if (Math.Abs(sat - 1f) < 0.001f && Math.Abs(val - 1f) < 0.001f)
+            return Color.FromArgb(255, baseColor.R, baseColor.G, baseColor.B);
+        var (h, sv, v) = ColorCode.ToHsv(baseColor);
+        return ColorCode.FromHsv(h, Math.Clamp(sv * sat, 0f, 1f), Math.Clamp(v * val, 0f, 1f));
+    }
+
+    private static Color DominantColor(Bitmap source, Color? tint)
+    {
+        double sr = 0, sg = 0, sb = 0, sum = 0;
+        int step = Math.Max(1, Math.Max(source.Width, source.Height) / 96);
+        for (int y = 0; y < source.Height; y += step)
+        for (int x = 0; x < source.Width; x += step)
+        {
+            Color p = source.GetPixel(x, y);
+            if (p.A < 16) continue;
+            float r = p.R, g = p.G, b = p.B;
+            if (tint.HasValue)
+            {
+                r = r * tint.Value.R / 255f;
+                g = g * tint.Value.G / 255f;
+                b = b * tint.Value.B / 255f;
+            }
+            float max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            float sat = max > 0 ? (max - min) / max : 0f;
+            // Chromatic pixels outweigh white/gray core pixels so the colored part of the crosshair drives the glow.
+            double w = p.A / 255.0 * (0.15 + sat);
+            sr += r * w;
+            sg += g * w;
+            sb += b * w;
+            sum += w;
+        }
+        if (sum <= 0) return Color.White;
+        return Color.FromArgb(255, (int)Math.Round(sr / sum), (int)Math.Round(sg / sum), (int)Math.Round(sb / sum));
+    }
+
+    // Blurred silhouette of the crosshair drawn under it; blurred at source resolution and scaled with the crosshair.
+    private static void DrawGlow(Graphics g, Bitmap source, SightSettings s, float scale)
+    {
+        int opacity = Math.Clamp(s.GlowOpacity, 0, 100);
+        int length = Math.Clamp(s.GlowLength, 0, 128);
+        if (opacity <= 0 || length <= 0) return;
+
+        float rSrc = Math.Max(0.5f, length / scale);
+        int pad = (int)Math.Ceiling(rSrc * 3f) + 2;
+        int fullW = source.Width + pad * 2, fullH = source.Height + pad * 2;
+        const int maxWork = 768;
+        float down = Math.Max(fullW, fullH) > maxWork ? maxWork / (float)Math.Max(fullW, fullH) : 1f;
+        int w = Math.Max(1, (int)Math.Round(fullW * down));
+        int h = Math.Max(1, (int)Math.Round(fullH * down));
+        int padW = Math.Max(1, (int)Math.Round(pad * down));
+        int innerW = Math.Max(1, w - padW * 2), innerH = Math.Max(1, h - padW * 2);
+        int blur = Math.Max(1, Math.Min(Math.Min(w, h) - 1, (int)Math.Round(rSrc * down)));
+
+        float[] alpha = new float[w * h];
+        using (var mask = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+        {
+            using (var mg = Graphics.FromImage(mask))
+            {
+                mg.Clear(Color.Transparent);
+                mg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                mg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                mg.DrawImage(source, new Rectangle(padW, padW, innerW, innerH), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
+            }
+            var rect = new Rectangle(0, 0, w, h);
+            var md = mask.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                byte[] mb = new byte[md.Stride * h];
+                Marshal.Copy(md.Scan0, mb, 0, mb.Length);
+                for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    alpha[y * w + x] = mb[y * md.Stride + x * 4 + 3] / 255f;
+            }
+            finally
+            {
+                mask.UnlockBits(md);
+            }
+        }
+
+        // Float box blur (3 passes ≈ gaussian); integer alpha blur loses thin shapes at large lengths.
+        float[] tmp = new float[w * h];
+        for (int pass = 0; pass < 3; pass++)
+        {
+            BoxBlurH(alpha, tmp, w, h, blur);
+            BoxBlurV(tmp, alpha, w, h, blur);
+        }
+        float peak = 0f;
+        foreach (float a in alpha) if (a > peak) peak = a;
+        if (peak <= 1e-6f) return;
+
+        Color color = ResolveGlowColor(source, s);
+        using var glow = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        var gd = glow.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            byte[] gb = new byte[gd.Stride * h];
+            float gain = opacity / 100f / peak;
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int al = (int)Math.Min(255f, alpha[y * w + x] * gain * 255f);
+                int i = y * gd.Stride + x * 4;
+                gb[i] = (byte)(color.B * al / 255);
+                gb[i + 1] = (byte)(color.G * al / 255);
+                gb[i + 2] = (byte)(color.R * al / 255);
+                gb[i + 3] = (byte)al;
+            }
+            Marshal.Copy(gb, 0, gd.Scan0, gb.Length);
+        }
+        finally
+        {
+            glow.UnlockBits(gd);
+        }
+
+        float totalW = fullW * scale, totalH = fullH * scale;
+        g.InterpolationMode = down < 1f ? InterpolationMode.HighQualityBicubic : InterpolationMode.Bilinear;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.DrawImage(glow, new RectangleF(-totalW / 2f, -totalH / 2f, totalW, totalH), new RectangleF(0, 0, w, h), GraphicsUnit.Pixel);
+    }
+
+    private static void BoxBlurH(float[] src, float[] dst, int w, int h, int r)
+    {
+        int win = 2 * r + 1;
+        for (int y = 0; y < h; y++)
+        {
+            int row = y * w;
+            float sum = 0;
+            for (int k = -r; k <= r; k++) sum += src[row + Math.Clamp(k, 0, w - 1)];
+            for (int x = 0; x < w; x++)
+            {
+                dst[row + x] = sum / win;
+                sum += src[row + Math.Clamp(x + r + 1, 0, w - 1)] - src[row + Math.Clamp(x - r, 0, w - 1)];
+            }
+        }
+    }
+
+    private static void BoxBlurV(float[] src, float[] dst, int w, int h, int r)
+    {
+        int win = 2 * r + 1;
+        for (int x = 0; x < w; x++)
+        {
+            float sum = 0;
+            for (int k = -r; k <= r; k++) sum += src[Math.Clamp(k, 0, h - 1) * w + x];
+            for (int y = 0; y < h; y++)
+            {
+                dst[y * w + x] = sum / win;
+                sum += src[Math.Clamp(y + r + 1, 0, h - 1) * w + x] - src[Math.Clamp(y - r, 0, h - 1) * w + x];
+            }
+        }
     }
 
     private static ImageAttributes TintAttributes(Color c)

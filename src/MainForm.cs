@@ -70,8 +70,11 @@ sealed class MainForm : Form
     private PreviewBox _preview;
     private Label _title;
     private NumericUpDown _scale, _offX, _offY, _leanAngle;
-    private CheckBox _tint, _lean;
+    private CheckBox _tint, _lean, _glow;
     private Button _tintBtn;
+    private ComboBox _glowColorMode;
+    private FlatButton _glowColorBtn;
+    private NumericUpDown _glowLength, _glowSaturation, _glowBrightness, _glowOpacity;
     private ComboBox _visMode, _displayCombo;
     private HotkeyBox _visKeys, _leanLeft, _leanRight, _switchKeys;
     private ListBox _procList;
@@ -93,7 +96,8 @@ sealed class MainForm : Form
     private HashSet<string> _wsLibrary = new();
     private TextBox _wsSearch;
     private ComboBox _wsSort;
-    private FlatButton _wsPrev, _wsNext, _wsDownload, _wsOpen, _wsImportSteam;
+    private FlatButton _wsPrev, _wsNext, _wsGo, _wsDownload, _wsOpen, _wsImportSteam;
+    private TextBox _wsPageBox;
     private Label _wsPage, _wsInfo, _wsStatus;
     private WorkshopPage _wsData;
     private CancellationTokenSource _wsCts;
@@ -386,6 +390,20 @@ sealed class MainForm : Form
         tintRow.Controls.Add(_tint);
         tintRow.Controls.Add(_tintBtn);
 
+        _glow = new CheckBox { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
+        _glowColorMode = new ComboBox { Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
+        _glowColorMode.Items.AddRange(new object[] { Loc.T("Цвет прицела", "Crosshair color"), Loc.T("Свой цвет", "Custom color") });
+        _glowColorMode.SelectedIndex = 0;
+        _glowColorBtn = new FlatButton { Width = 32, Height = 22, Radius = 4, BackColor = Color.White, Tag = Color.White };
+        _glowColorBtn.Click += (_, _) => PickGlowColor();
+        var glowColorRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = PanelBg };
+        glowColorRow.Controls.Add(_glowColorMode);
+        glowColorRow.Controls.Add(_glowColorBtn);
+        _glowLength = Num(0, 128, 20, 1);
+        _glowSaturation = Num(0, 200, 100, 5);
+        _glowBrightness = Num(0, 200, 100, 5);
+        _glowOpacity = Num(0, 100, 85, 5);
+
         _visKeys = new HotkeyBox { Width = 190 };
         _visMode = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
         _visMode.Items.AddRange(new object[] { Loc.T("По нажатию", "Toggle"), Loc.T("Удержание", "Hold"), Loc.T("Инверсия удержания", "Inverse hold") });
@@ -399,6 +417,12 @@ sealed class MainForm : Form
         Row(table, Loc.T("Смещение X", "Offset X"), _offX);
         Row(table, Loc.T("Смещение Y", "Offset Y"), _offY);
         Row(table, Loc.T("Цветовая маска", "Color tint"), tintRow);
+        Row(table, Loc.T("Свечение", "Glow"), _glow);
+        Row(table, Loc.T("Цвет свечения", "Glow color"), glowColorRow);
+        Row(table, Loc.T("Длина свечения, px", "Glow length, px"), _glowLength);
+        Row(table, Loc.T("Насыщенность, %", "Saturation, %"), _glowSaturation);
+        Row(table, Loc.T("Яркость, %", "Brightness, %"), _glowBrightness);
+        Row(table, Loc.T("Непрозрачность свечения, %", "Glow opacity, %"), _glowOpacity);
         Row(table, Loc.T("Клавиша видимости", "Visibility key"), _visKeys);
         Row(table, Loc.T("Режим видимости", "Visibility mode"), _visMode);
         Row(table, "", _lean);
@@ -433,6 +457,12 @@ sealed class MainForm : Form
         _offX.ValueChanged += (_, _) => ApplyFromControls();
         _offY.ValueChanged += (_, _) => ApplyFromControls();
         _tint.CheckedChanged += (_, _) => ApplyFromControls();
+        _glow.CheckedChanged += (_, _) => { EnableGlow(); ApplyFromControls(); };
+        _glowColorMode.SelectedIndexChanged += (_, _) => { EnableGlow(); ApplyFromControls(); };
+        _glowLength.ValueChanged += (_, _) => ApplyFromControls();
+        _glowSaturation.ValueChanged += (_, _) => ApplyFromControls();
+        _glowBrightness.ValueChanged += (_, _) => ApplyFromControls();
+        _glowOpacity.ValueChanged += (_, _) => ApplyFromControls();
         _visKeys.KeysChanged += (_, _) => ApplyFromControls();
         _visMode.SelectedIndexChanged += (_, _) => ApplyFromControls();
         _lean.CheckedChanged += (_, _) => { EnableLean(); ApplyFromControls(); };
@@ -451,17 +481,45 @@ sealed class MainForm : Form
         _leanRight.Enabled = on;
     }
 
+    private void EnableGlow()
+    {
+        bool on = _glow.Checked;
+        _glowColorMode.Enabled = on;
+        _glowLength.Enabled = on;
+        _glowSaturation.Enabled = on;
+        _glowBrightness.Enabled = on;
+        _glowOpacity.Enabled = on;
+        _glowColorBtn.Enabled = on && _glowColorMode.SelectedIndex == 1;
+    }
+
     private void PickTint()
     {
         if (_current == null) return;
-        using var dlg = new ColorDialog { Color = OverlayRenderer.ParseColor(_current.Settings.TintColor), FullOpen = true };
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        _current.Settings.TintColor = "#" + dlg.Color.R.ToString("X2") + dlg.Color.G.ToString("X2") + dlg.Color.B.ToString("X2");
-        _tintBtn.BackColor = dlg.Color;
-        _tintBtn.Tag = dlg.Color;
+        var picked = ColorPickerForm.Pick(this, OverlayRenderer.ParseColor(_current.Settings.TintColor));
+        if (picked == null) return;
+        Color c = Color.FromArgb(255, picked.Value.R, picked.Value.G, picked.Value.B);
+        _current.Settings.TintColor = ColorCode.ToHex(c);
+        _tintBtn.BackColor = c;
+        _tintBtn.Tag = c;
         SightStore.SaveSettings(_current);
         _overlay.ApplySettings();
         _preview.Invalidate();
+    }
+
+    private void PickGlowColor()
+    {
+        if (_current == null) return;
+        var picked = ColorPickerForm.Pick(this, OverlayRenderer.ParseColor(_current.Settings.GlowColor));
+        if (picked == null) return;
+        Color c = Color.FromArgb(255, picked.Value.R, picked.Value.G, picked.Value.B);
+        _current.Settings.GlowColor = ColorCode.ToHex(c);
+        _loading = true;
+        _glowColorMode.SelectedIndex = 1;
+        _glowColorBtn.BackColor = c;
+        _glowColorBtn.Tag = c;
+        _loading = false;
+        EnableGlow();
+        ApplyFromControls();
     }
 
     private void ResetSightSettings()
@@ -483,6 +541,12 @@ sealed class MainForm : Form
         s.OffsetX = (int)_offX.Value;
         s.OffsetY = (int)_offY.Value;
         s.TintEnabled = _tint.Checked;
+        s.GlowEnabled = _glow.Checked;
+        s.GlowColorMode = Math.Max(0, _glowColorMode.SelectedIndex);
+        s.GlowLength = (int)_glowLength.Value;
+        s.GlowSaturation = (int)_glowSaturation.Value;
+        s.GlowBrightness = (int)_glowBrightness.Value;
+        s.GlowOpacity = (int)_glowOpacity.Value;
         s.VisKeys = _visKeys.Value;
         s.VisMode = Math.Max(0, _visMode.SelectedIndex);
         s.LeanEnabled = _lean.Checked;
@@ -506,6 +570,16 @@ sealed class MainForm : Form
         var tintColor = OverlayRenderer.ParseColor(s.TintColor);
         _tintBtn.BackColor = tintColor;
         _tintBtn.Tag = tintColor;
+        _glow.Checked = s.GlowEnabled;
+        _glowColorMode.SelectedIndex = Math.Clamp(s.GlowColorMode, 0, 1);
+        var glowColor = OverlayRenderer.ParseColor(s.GlowColor);
+        _glowColorBtn.BackColor = glowColor;
+        _glowColorBtn.Tag = glowColor;
+        _glowLength.Value = Math.Clamp(s.GlowLength, (int)_glowLength.Minimum, (int)_glowLength.Maximum);
+        _glowSaturation.Value = Math.Clamp(s.GlowSaturation, (int)_glowSaturation.Minimum, (int)_glowSaturation.Maximum);
+        _glowBrightness.Value = Math.Clamp(s.GlowBrightness, (int)_glowBrightness.Minimum, (int)_glowBrightness.Maximum);
+        _glowOpacity.Value = Math.Clamp(s.GlowOpacity, (int)_glowOpacity.Minimum, (int)_glowOpacity.Maximum);
+        EnableGlow();
         _visKeys.Value = s.VisKeys;
         _visMode.SelectedIndex = Math.Clamp(s.VisMode, 0, 2);
         _lean.Checked = s.LeanEnabled;
@@ -726,17 +800,37 @@ sealed class MainForm : Form
 
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 42, BackColor = Bg };
         _wsPrev = new FlatButton { Text = "◀", Location = new Point(0, 6), Size = new Size(36, 30) };
-        _wsNext = new FlatButton { Text = "▶", Location = new Point(226, 6), Size = new Size(36, 30) };
+        var pageBox = new Panel { Location = new Point(42, 6), Size = new Size(54, 30), BackColor = Theme.Control };
+        _wsPageBox = new TextBox
+        {
+            Location = new Point(7, 5), Size = new Size(40, 20), BorderStyle = BorderStyle.None,
+            TextAlign = HorizontalAlignment.Center, MaxLength = 6
+        };
+        pageBox.Click += (_, _) => _wsPageBox.Focus();
+        _wsPageBox.Click += (_, _) => _wsPageBox.SelectAll();
+        _wsPageBox.KeyPress += (_, e) => { if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)) e.Handled = true; };
+        _wsPageBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            GoToTypedWorkshopPage();
+        };
+        pageBox.Controls.Add(_wsPageBox);
         _wsPage = new Label
         {
-            Location = new Point(42, 6), Size = new Size(178, 30), ForeColor = Dim,
-            TextAlign = ContentAlignment.MiddleCenter, Text = Loc.T("Стр. —", "Page —")
+            Location = new Point(100, 6), Size = new Size(146, 30), ForeColor = Dim,
+            TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Text = Loc.T("из —", "of —")
         };
+        _wsNext = new FlatButton { Text = "▶", Location = new Point(250, 6), Size = new Size(36, 30) };
+        _wsGo = new FlatButton { Text = Loc.T("Перейти", "Go"), Location = new Point(294, 6), Size = new Size(76, 30) };
         _wsPrev.Click += (_, _) => { if (_wsData != null && _wsData.Page > 1) LoadWorkshopPage(_wsData.Page - 1); };
         _wsNext.Click += (_, _) => { if (_wsData != null && _wsData.Page < _wsData.TotalPages) LoadWorkshopPage(_wsData.Page + 1); };
+        _wsGo.Click += (_, _) => GoToTypedWorkshopPage();
         bottom.Controls.Add(_wsPrev);
+        bottom.Controls.Add(pageBox);
         bottom.Controls.Add(_wsPage);
         bottom.Controls.Add(_wsNext);
+        bottom.Controls.Add(_wsGo);
 
         _wsActionsPanel = new Panel { Visible = false, BackColor = WsSelectedBack };
         var actions = new FlowLayoutPanel
@@ -785,6 +879,8 @@ sealed class MainForm : Form
         SetWorkshopStatus(Loc.T("Загрузка каталога…", "Loading catalog…"), false);
         _wsSearch.Enabled = false;
         _wsSort.Enabled = false;
+        _wsPageBox.Enabled = false;
+        _wsGo.Enabled = false;
         _wsPrev.Enabled = false;
         _wsNext.Enabled = false;
         try
@@ -812,6 +908,8 @@ sealed class MainForm : Form
             {
                 _wsSearch.Enabled = true;
                 _wsSort.Enabled = true;
+                _wsPageBox.Enabled = true;
+                _wsGo.Enabled = true;
                 UpdateWorkshopNav();
             }
         }
@@ -1012,10 +1110,43 @@ sealed class MainForm : Form
         bool has = _wsData != null;
         _wsPrev.Enabled = has && _wsData.Page > 1;
         _wsNext.Enabled = has && _wsData.Page < _wsData.TotalPages;
-        _wsPage.Text = !has ? Loc.T("Стр. —", "Page —")
-            : _wsData.Total == 0 ? Loc.T("Ничего не найдено", "Nothing found")
-            : Loc.T($"Стр. {Math.Max(1, _wsData.Page)} из {Math.Max(1, _wsData.TotalPages)}  ({_wsData.Total:N0})",
-                    $"Page {Math.Max(1, _wsData.Page)} of {Math.Max(1, _wsData.TotalPages)}  ({_wsData.Total:N0})");
+        if (!has)
+        {
+            _wsPageBox.Text = "";
+            _wsPage.Text = Loc.T("из —", "of —");
+        }
+        else if (_wsData.Total == 0)
+        {
+            _wsPageBox.Text = "";
+            _wsPage.Text = Loc.T("Ничего не найдено", "Nothing found");
+        }
+        else
+        {
+            _wsPageBox.Text = Math.Max(1, _wsData.Page).ToString();
+            int pages = Math.Max(1, _wsData.TotalPages);
+            _wsPage.Text = Loc.T($"из {pages}  ({_wsData.Total:N0})", $"of {pages}  ({_wsData.Total:N0})");
+        }
+    }
+
+    private void GoToTypedWorkshopPage()
+    {
+        if (_wsData == null)
+        {
+            UpdateWorkshopNav();
+            return;
+        }
+        if (!int.TryParse(_wsPageBox.Text.Trim(), out int page))
+        {
+            UpdateWorkshopNav();
+            return;
+        }
+        page = Math.Clamp(page, 1, Math.Max(1, _wsData.TotalPages));
+        if (page == Math.Max(1, _wsData.Page))
+        {
+            UpdateWorkshopNav();
+            return;
+        }
+        LoadWorkshopPage(page);
     }
 
     private void SetWorkshopStatus(string text, bool error)

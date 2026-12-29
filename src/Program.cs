@@ -218,6 +218,46 @@ static class SelfTest
             }
             log.Add("constructor generator ok");
 
+            if (!ColorCode.TryParse("235 67 129", out var parsed) || parsed.R != 235 || parsed.G != 67 || parsed.B != 129 || parsed.A != 255)
+                throw new Exception("color code triplet parse failed");
+            if (!ColorCode.TryParse("#EB4381", out parsed) || parsed.R != 235 || parsed.G != 67 || parsed.B != 129)
+                throw new Exception("color code hex parse failed");
+            foreach (var c in new[] { Color.FromArgb(255, 255, 0, 0), Color.FromArgb(128, 235, 67, 129), Color.FromArgb(255, 10, 20, 30), Color.White, Color.Black })
+            {
+                var (h, sat, val) = ColorCode.ToHsv(c);
+                var back = ColorCode.FromHsv(h, sat, val, c.A);
+                if (Math.Abs(back.R - c.R) > 1 || Math.Abs(back.G - c.G) > 1 || Math.Abs(back.B - c.B) > 1 || back.A != c.A)
+                    throw new Exception("hsv roundtrip failed for " + c);
+            }
+            log.Add("color code ok");
+
+            using (var src = new Bitmap(32, 32))
+            {
+                using (var g = Graphics.FromImage(src))
+                {
+                    g.Clear(Color.Transparent);
+                    using var b = new SolidBrush(Color.FromArgb(255, 255, 0, 200));
+                    g.FillRectangle(b, 14, 4, 4, 24);
+                    g.FillRectangle(b, 4, 14, 24, 4);
+                }
+                var glowAuto = new SightSettings { GlowEnabled = true, GlowColorMode = 0, GlowLength = 24, GlowOpacity = 100, Scale = 100 };
+                var auto = OverlayRenderer.ResolveGlowColor(src, glowAuto);
+                if (auto.R < 220 || auto.G > 40 || auto.B < 170) throw new Exception("glow auto color failed: " + auto);
+                var custom = new SightSettings
+                {
+                    GlowEnabled = true, GlowColorMode = 1, GlowColor = "#33CCFF", GlowLength = 24,
+                    GlowOpacity = 100, GlowSaturation = 150, GlowBrightness = 110, Scale = 100
+                };
+                using var frame = OverlayRenderer.Render(src, custom, 256, 0);
+                var center = frame.GetPixel(128, 128);
+                if (center.R < 200 || center.G > 40 || center.B < 150) throw new Exception("glow covered crosshair center: " + center);
+                var halo = frame.GetPixel(128 + 40, 128);
+                if (halo.A < 15 || halo.B <= halo.R) throw new Exception("glow halo missing/wrong color: " + halo);
+                using var noGlow = OverlayRenderer.Render(src, new SightSettings { Scale = 100 }, 256, 0);
+                if (noGlow.GetPixel(128 + 40, 128).A != 0) throw new Exception("glow appeared while disabled");
+            }
+            log.Add("glow render ok");
+
             string inner = "{\"queries\":[{\"state\":{\"data\":{\"current_page\":1,\"total_pages\":2,\"total_count\":31,\"results\":[{\"publishedfileid\":\"123\",\"title\":\"test.png\",\"search_text\":\"\",\"subscriptions\":5,\"favorited\":2,\"preview_url\":\"https://example.invalid/p.png\",\"tags\":[{\"tag\":\"Cross\"}]}]}}}]}";
             string outer = "{\"renderContext\":{\"queryData\":" + System.Text.Json.JsonSerializer.Serialize(inner) + "}}";
             var wpage = SteamWorkshop.ParsePage("<script type=\"application/json\" id=\"valve-ssr-data\">" + outer + "</script>");
