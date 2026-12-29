@@ -152,8 +152,8 @@ sealed class EditorForm : Form
     private PixelCanvas _canvas;
     private TextBox _nameBox;
     private ComboBox _sizeCombo;
-    private NumericUpDown _size, _scale, _offsetX, _offsetY;
-    private NumericUpDown _fillOpacity, _fillBlur, _outlineOpacity, _outlineThickness, _outlineBlur;
+    private NumBox _size, _scale, _offsetX, _offsetY;
+    private NumBox _fillOpacity, _fillBlur, _outlineOpacity, _outlineThickness, _outlineBlur;
     private Button _color1;
     private Button _outlineColor;
     private Label _fillHex, _outlineHex, _shapeLabel;
@@ -308,8 +308,8 @@ sealed class EditorForm : Form
 
     private Panel BuildGeneratorPanel()
     {
-        const int W = 288;
-        var panel = new Panel { Dock = DockStyle.Right, Width = 320, BackColor = Theme.Surface, Padding = new Padding(12, 8, 12, 8) };
+        const int W = 326;
+        var panel = new Panel { Dock = DockStyle.Right, Width = 370, BackColor = Theme.Surface, Padding = new Padding(12, 8, 12, 8) };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Surface };
         panel.Controls.Add(flow);
 
@@ -327,7 +327,7 @@ sealed class EditorForm : Form
                 Shape = def.Shape,
                 AccessibleName = def.Name,
                 Size = new Size(51, 36),
-                Location = new Point((i % 5) * 56, (i / 5) * 40)
+                Location = new Point((i % 5) * ((W - 51) / 4), (i / 5) * 40)
             };
             _tip.SetToolTip(b, def.Name);
             b.Click += (_, _) => SelectShape(def.Shape, def.Name, true);
@@ -362,7 +362,7 @@ sealed class EditorForm : Form
         flow.Controls.Add(Row(Loc.T("Поз. X", "Pos. X"), _offsetX, W));
         _offsetY = Number(-256, 256, 0);
         flow.Controls.Add(Row(Loc.T("Поз. Y", "Pos. Y"), _offsetY, W));
-        _scale = new NumericUpDown { Minimum = 0.1m, Maximum = 8m, DecimalPlaces = 1, Increment = 0.1m, Value = 1m, Width = 150 };
+        _scale = new NumBox(0.1m, 8m, 1m, 0.1m, 1) { Width = 150 };
         flow.Controls.Add(Row(Loc.T("Масштаб", "Scale"), _scale, W, "x"));
 
         var genBtn = new FlatButton { Text = Loc.T("Сгенерировать", "Generate"), Width = W, Height = 30, Margin = new Padding(0, 8, 0, 0) };
@@ -387,25 +387,25 @@ sealed class EditorForm : Form
         Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 8, 0, 3)
     };
 
-    private static NumericUpDown Number(int min, int max, int value)
-        => new() { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Width = 150 };
+    private static NumBox Number(int min, int max, int value)
+        => new(min, max, Math.Clamp(value, min, max), 1) { Width = 150 };
 
     private static Panel Row(string label, Control c, int width, string suffix = null)
     {
-        var p = new Panel { Width = width, Height = 27, Margin = new Padding(0, 0, 0, 2), BackColor = Theme.Surface };
+        var p = new Panel { Width = width, Height = 28, Margin = new Padding(0, 0, 0, 2), BackColor = Theme.Surface };
         p.Controls.Add(new Label
         {
-            Text = label, AutoSize = false, Width = 120, Height = 23, ForeColor = Color.FromArgb(200, 200, 208),
+            Text = label, AutoSize = false, Width = 102, Height = 23, ForeColor = Color.FromArgb(200, 200, 208),
             TextAlign = ContentAlignment.MiddleLeft, Location = new Point(0, 2)
         });
-        c.Location = new Point(124, 2);
-        c.Width = width - 124 - (suffix == null ? 0 : 26);
+        c.Location = new Point(104, c is NumBox ? 1 : 2);
+        c.Width = width - 104 - (suffix == null ? 0 : 20);
         p.Controls.Add(c);
         if (suffix != null)
             p.Controls.Add(new Label
             {
-                Text = suffix, AutoSize = false, Width = 24, Height = 23, ForeColor = Theme.Dim,
-                TextAlign = ContentAlignment.MiddleLeft, Location = new Point(width - 24, 2)
+                Text = suffix, AutoSize = false, Width = 20, Height = 23, ForeColor = Theme.Dim,
+                TextAlign = ContentAlignment.MiddleLeft, Location = new Point(width - 20, 2)
             });
         return p;
     }
@@ -418,7 +418,7 @@ sealed class EditorForm : Form
             Text = ColorCode.ToHex(color), AutoSize = false, Width = 100, Height = 23, ForeColor = Theme.Dim,
             TextAlign = ContentAlignment.MiddleLeft, Location = new Point(60, 0)
         };
-        var holder = new Panel { Width = width - 124, Height = 23 };
+        var holder = new Panel { Width = width - 104, Height = 23 };
         holder.Controls.Add(swatch);
         holder.Controls.Add(hex);
         if (fill)

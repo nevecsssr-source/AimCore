@@ -69,12 +69,12 @@ sealed class MainForm : Form
     private CheckBox _favOnly;
     private PreviewBox _preview;
     private Label _title;
-    private NumericUpDown _scale, _offX, _offY, _leanAngle;
+    private NumBox _scale, _offX, _offY, _leanAngle;
     private CheckBox _tint, _lean, _glow;
     private Button _tintBtn;
     private ComboBox _glowColorMode;
     private FlatButton _glowColorBtn;
-    private NumericUpDown _glowLength, _glowSaturation, _glowBrightness, _glowOpacity;
+    private NumBox _glowLength, _glowSaturation, _glowBrightness, _glowOpacity;
     private ComboBox _visMode, _displayCombo;
     private HotkeyBox _visKeys, _leanLeft, _leanRight, _switchKeys;
     private ListBox _procList;
@@ -348,11 +348,13 @@ sealed class MainForm : Form
             View = View.LargeIcon,
             MultiSelect = false,
             HideSelection = false,
+            OwnerDraw = true,
             BackColor = PanelBg,
             ForeColor = TextCol,
             BorderStyle = BorderStyle.None,
             LargeImageList = _thumbs
         };
+        _list.DrawItem += DrawSightItem;
         _list.SelectedIndexChanged += (_, _) => OnSightSelected();
         _favOnly = new CheckBox
         {
@@ -375,7 +377,7 @@ sealed class MainForm : Form
             ColumnCount = 2,
             BackColor = Bg
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         _scale = Num(10, 1000, 100, 5);
@@ -590,6 +592,34 @@ sealed class MainForm : Form
         _loading = false;
     }
 
+    // Owner-drawn so the selected tile gets the blue highlight without the dotted focus rectangle.
+    private void DrawSightItem(object sender, DrawListViewItemEventArgs e)
+    {
+        var g = e.Graphics;
+        var b = e.Bounds;
+        if (e.Item.Selected)
+        {
+            using var border = new SolidBrush(Color.FromArgb(0, 120, 212));
+            g.FillRectangle(border, b);
+            using var fill = new SolidBrush(Color.FromArgb(30, 58, 86));
+            g.FillRectangle(fill, b.X + 2, b.Y + 2, b.Width - 4, b.Height - 4);
+        }
+        else
+        {
+            using var back = new SolidBrush(PanelBg);
+            g.FillRectangle(back, b);
+        }
+        Image img = null;
+        string key = e.Item.ImageKey;
+        if (!string.IsNullOrEmpty(key) && _thumbs.Images.ContainsKey(key)) img = _thumbs.Images[key];
+        else if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _thumbs.Images.Count) img = _thumbs.Images[e.Item.ImageIndex];
+        if (img != null)
+            g.DrawImage(img, b.X + (b.Width - img.Width) / 2, b.Y + 2, img.Width, img.Height);
+        var textRect = new Rectangle(b.X + 2, b.Y + 66, b.Width - 4, Math.Max(14, b.Height - 68));
+        TextRenderer.DrawText(g, e.Item.Text, _list.Font, textRect, TextCol,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
     private void OnSightSelected()
     {
         if (_refreshing || _list.SelectedItems.Count == 0) return;
@@ -736,8 +766,8 @@ sealed class MainForm : Form
         RefreshSights(_current.PngPath);
     }
 
-    private static NumericUpDown Num(int min, int max, int value, int step)
-        => new() { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Increment = step, Width = 190 };
+    private static NumBox Num(int min, int max, int value, int step)
+        => new(min, max, Math.Clamp(value, min, max), step) { Width = 300 };
 
     private static void Row(TableLayoutPanel table, string label, Control c)
     {

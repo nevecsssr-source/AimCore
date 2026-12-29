@@ -231,6 +231,24 @@ static class SelfTest
             }
             log.Add("color code ok");
 
+            var num = new NumBox(0, 100, 20, 5);
+            num.StepUp();
+            if (num.Value != 25) throw new Exception("numbox step up failed");
+            num.StepDown();
+            if (num.Value != 20) throw new Exception("numbox step down failed");
+            num.Value = 999;
+            if (num.Value != 100) throw new Exception("numbox clamp max failed");
+            num.Value = -50;
+            if (num.Value != 0) throw new Exception("numbox clamp min failed");
+            num.Reset();
+            if (num.Value != 20) throw new Exception("numbox reset failed");
+            var dec = new NumBox(0.1m, 8m, 1m, 0.1m, 1);
+            dec.StepUp();
+            if (dec.Value != 1.1m) throw new Exception("numbox decimal step failed");
+            dec.Dispose();
+            num.Dispose();
+            log.Add("numbox ok");
+
             using (var src = new Bitmap(32, 32))
             {
                 using (var g = Graphics.FromImage(src))
