@@ -30,14 +30,14 @@ sealed class NumBox : Control
         Margin = new Padding(0);
         TabStop = false;
 
-        _host = new Panel { BackColor = Theme.Control, Height = Height };
+        _host = new InputShell { Height = Height, Radius = 10, Fill = Theme.Control };
         _edit = new TextBox
         {
             BorderStyle = BorderStyle.None, BackColor = Theme.Control, ForeColor = Theme.Text,
             Font = new Font("Segoe UI", 9f), TextAlign = HorizontalAlignment.Left
         };
-        _minus = MakeButton("-", 9.5f);
-        _plus = MakeButton("+", 9.5f);
+        _minus = MakeButton("-", 10.5f);
+        _plus = MakeButton("+", 10.5f);
         _reset = MakeButton(Loc.T("Сбросить", "Reset"), 8.5f);
         _edit.Enter += (_, _) => _edit.SelectAll();
         _edit.TextChanged += (_, _) => OnEditChanged();
@@ -65,7 +65,7 @@ sealed class NumBox : Control
     {
         var b = new FlatButton
         {
-            Text = text, Tag = "accent", Radius = 4, Font = new Font("Segoe UI", fontSize), TabStop = false,
+            Text = text, Radius = 10, Font = new Font("Segoe UI", fontSize, FontStyle.Bold), TabStop = false,
             MinimumSize = new Size(1, 1)
         };
         Theme.StyleButton(b);
@@ -220,7 +220,7 @@ sealed class NumBox : Control
         int resetW = Math.Max(52, TextRenderer.MeasureText(_reset.Text, _reset.Font).Width + 12);
         int textW = Math.Max(28, Width - signW * 2 - resetW - gap * 3);
         _host.SetBounds(0, 0, textW, h);
-        _edit.SetBounds(6, Math.Max(1, (h - _edit.PreferredHeight) / 2), Math.Max(8, textW - 12), _edit.PreferredHeight);
+        _edit.SetBounds(10, Math.Max(1, (h - _edit.PreferredHeight) / 2), Math.Max(8, textW - 20), _edit.PreferredHeight);
         int x = textW + gap;
         _minus.SetBounds(x, 0, signW, h);
         x += signW + gap;

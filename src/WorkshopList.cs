@@ -13,10 +13,9 @@ sealed class WorkshopList : Control
     private const int MinCols = 5;
     private const int MaxCols = 8;
 
-    private static readonly Color RowBack = Theme.Surface;
-    private static readonly Color SelectedBack = Color.FromArgb(52, 48, 110);
-    private static readonly Color LineCol = Color.FromArgb(48, 48, 56);
-    private static readonly Color ThumbBack = Color.FromArgb(28, 28, 34);
+    private static readonly Color RowBack = Theme.Bg;
+    private static readonly Color LineCol = Theme.Border;
+    private static readonly Color ThumbBack = Color.FromArgb(10, 10, 13);
 
     private readonly List<WorkshopItem> _items = new();
     private int _selected = -1;
@@ -203,10 +202,11 @@ sealed class WorkshopList : Control
         }
         if (MaxScroll > 0)
         {
-            using var track = new SolidBrush(Theme.Bg);
-            g.FillRectangle(track, ClientSize.Width - ScrollbarWidth, 0, ScrollbarWidth, viewH);
-            using var thumb = new SolidBrush(Color.FromArgb(78, 78, 92));
-            g.FillRectangle(thumb, ScrollThumbRect());
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var thumbPath = Theme.RoundRect(ScrollThumbRect(), 3);
+            using var thumb = new SolidBrush(Color.FromArgb(72, 72, 82));
+            g.FillPath(thumb, thumbPath);
+            g.SmoothingMode = SmoothingMode.None;
         }
     }
 
@@ -219,22 +219,20 @@ sealed class WorkshopList : Control
             if (index >= _items.Count) break;
             var cellRect = new Rectangle(c * cell, rowTop, cell, cell);
             var tileRect = new Rectangle(cellRect.X + TileGap / 2, rowTop + TileGap / 2, side, side);
-            DrawTile(g, cellRect, tileRect, index);
+            DrawTile(g, tileRect, index);
         }
     }
 
-    private void DrawTile(Graphics g, Rectangle cellRect, Rectangle tileRect, int index)
+    private void DrawTile(Graphics g, Rectangle tileRect, int index)
     {
         var it = _items[index];
         bool selected = index == _selected;
         bool hover = index == _hover && !selected;
-        if (selected)
-        {
-            using var sel = new SolidBrush(SelectedBack);
-            g.FillRectangle(sel, cellRect);
-        }
-        using (var ph = new SolidBrush(ThumbBack))
-            g.FillRectangle(ph, tileRect);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var tilePath = Theme.RoundRect(tileRect, 12);
+        using (var ph = new SolidBrush(ThumbBack)) g.FillPath(ph, tilePath);
+        var oldClip = g.Clip;
+        g.SetClip(tilePath, CombineMode.Intersect);
         if (Images != null && Images.TryGetValue(it.Id, out var thumb))
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -243,14 +241,17 @@ sealed class WorkshopList : Control
         }
         int stripH = Math.Min(TitleStrip, tileRect.Height);
         var strip = new Rectangle(tileRect.X, tileRect.Bottom - stripH, tileRect.Width, stripH);
-        using (var sb = new SolidBrush(Color.FromArgb(190, 18, 18, 22)))
+        using (var sb = new SolidBrush(Color.FromArgb(205, 8, 8, 10)))
             g.FillRectangle(sb, strip);
         string title = (Library.Contains(it.Id) ? "✓ " : "") + (it.Title.Length > 0 ? it.Title : Loc.T("Без названия", "Untitled"));
-        TextRenderer.DrawText(g, title, Font, new Rectangle(strip.X + 5, strip.Y, strip.Width - 10, strip.Height),
+        TextRenderer.DrawText(g, title, Font, new Rectangle(strip.X + 8, strip.Y, Math.Max(0, strip.Width - 16), strip.Height),
             selected ? Color.White : Theme.Text,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        using var border = new Pen(selected ? Theme.Accent : hover ? Color.FromArgb(96, 96, 112) : LineCol, selected ? 2f : 1f);
-        g.DrawRectangle(border, tileRect.X, tileRect.Y, tileRect.Width - 1, tileRect.Height - 1);
+        g.Clip = oldClip;
+        oldClip.Dispose();
+        using var border = new Pen(selected ? Color.White : hover ? Theme.BorderHover : LineCol, selected ? 1.6f : 1f);
+        g.DrawPath(border, tilePath);
+        g.SmoothingMode = SmoothingMode.None;
     }
 
     protected override void OnMouseDown(MouseEventArgs e)

@@ -26,25 +26,30 @@ sealed class LanguageDialog : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ControlBox = false;
-        ClientSize = new Size(360, 152);
+        ClientSize = new Size(380, 190);
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 9f);
 
+        var brand = new BrandMark
+        {
+            Title = "AIMCORE", Subtitle = "CROSSHAIR OVERLAY", TitleSize = 20f, Centered = true,
+            Location = new Point(0, 24), Size = new Size(380, 62)
+        };
         var title = new Label
         {
             Text = "Выберите язык  ·  Choose language",
             AutoSize = false,
             TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Theme.Text,
-            Font = new Font("Segoe UI Semibold", 11f),
-            Location = new Point(0, 24),
-            Size = new Size(360, 28)
+            ForeColor = Theme.Dim,
+            Location = new Point(0, 94),
+            Size = new Size(380, 24)
         };
-        var ru = new FlatButton { Text = "RUSSIAN", Size = new Size(140, 40), Location = new Point(28, 78), Tag = "accent" };
-        var en = new FlatButton { Text = "ENGLISH", Size = new Size(140, 40), Location = new Point(192, 78), Tag = "accent" };
+        var ru = new FlatButton { Text = "RUSSIAN", Size = new Size(150, 38), Location = new Point(32, 128), Tag = "accent", Pill = true };
+        var en = new FlatButton { Text = "ENGLISH", Size = new Size(150, 38), Location = new Point(198, 128), Tag = "accent", Pill = true };
         ru.Click += (_, _) => Pick(Loc.Russian);
         en.Click += (_, _) => Pick(Loc.English);
+        Controls.Add(brand);
         Controls.Add(title);
         Controls.Add(ru);
         Controls.Add(en);

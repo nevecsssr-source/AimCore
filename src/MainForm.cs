@@ -11,7 +11,7 @@ sealed class PreviewBox : Control
     {
         DoubleBuffered = true;
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
-        BackColor = Color.FromArgb(30, 30, 34);
+        BackColor = Theme.Bg;
     }
 
     public void SetSight(string path, SightSettings settings)
@@ -37,22 +37,32 @@ sealed class PreviewBox : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(BackColor);
-        for (int y = 0; y < Height; y += 8)
-        for (int x = 0; x < Width; x += 8)
+        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var card = new Rectangle(0, 0, Width - 1, Height - 1);
+        using var path = Theme.RoundRect(card, 16);
+        using (var bg = new SolidBrush(Color.FromArgb(10, 10, 13))) g.FillPath(bg, path);
+        var oldClip = g.Clip;
+        g.SetClip(path, CombineMode.Intersect);
+        using (var a = new SolidBrush(Color.FromArgb(13, 13, 16)))
+        using (var b = new SolidBrush(Color.FromArgb(17, 17, 21)))
         {
-            using var b = new SolidBrush(((x / 8 + y / 8) & 1) == 0
-                ? Color.FromArgb(38, 38, 42)
-                : Color.FromArgb(46, 46, 50));
-            g.FillRectangle(b, x, y, 8, 8);
+            for (int y = 0; y < Height; y += 8)
+            for (int x = 0; x < Width; x += 8)
+                g.FillRectangle(((x / 8 + y / 8) & 1) == 0 ? a : b, x, y, 8, 8);
         }
-        if (_source == null || Settings == null) return;
-        int side = Math.Min(Width, Height);
-        using var frame = OverlayRenderer.Render(_source, Settings, side, 0);
-        g.DrawImage(frame, new Rectangle(0, 0, side, side));
-        using var center = new Pen(Color.FromArgb(140, 80, 220, 120), 1f);
-        g.DrawLine(center, side / 2, 0, side / 2, side - 1);
-        g.DrawLine(center, 0, side / 2, side - 1, side / 2);
+        if (_source != null && Settings != null)
+        {
+            int side = Math.Min(Width, Height);
+            using var frame = OverlayRenderer.Render(_source, Settings, side, 0);
+            g.DrawImage(frame, new Rectangle(0, 0, side, side));
+            using var center = new Pen(Color.FromArgb(46, 255, 255, 255), 1f);
+            g.DrawLine(center, side / 2, 0, side / 2, side - 1);
+            g.DrawLine(center, 0, side / 2, side - 1, side / 2);
+        }
+        g.Clip = oldClip;
+        using var border = new Pen(Theme.Border, 1f);
+        g.DrawPath(border, path);
     }
 }
 
@@ -105,7 +115,7 @@ sealed class MainForm : Form
     private bool _wsLoaded;
 
     private const int WorkshopActionsHeight = 100;
-    private static readonly Color WsSelectedBack = Color.FromArgb(52, 48, 110);
+    private static readonly Color WsSelectedBack = Color.FromArgb(19, 19, 23);
     private readonly System.Windows.Forms.Timer _wsActionsTimer = new() { Interval = 15 };
     private Panel _wsActionsPanel;
     private int _wsActionIndex = -1;
@@ -123,8 +133,8 @@ sealed class MainForm : Form
     {
         _overlay = overlay;
         Text = "AimCore";
-        ClientSize = new Size(960, 660);
-        MinimumSize = new Size(900, 560);
+        ClientSize = new Size(1000, 680);
+        MinimumSize = new Size(920, 580);
         BackColor = Bg;
         ForeColor = TextCol;
         Font = new Font("Segoe UI", 9f);
@@ -153,7 +163,7 @@ sealed class MainForm : Form
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = true, BackColor = Bg, Padding = new Padding(4, 4, 4, 0)
+            WrapContents = true, BackColor = Bg, Padding = new Padding(0, 4, 0, 6)
         };
         AddToolBtn(actions, Loc.T("Создать", "Create"), true, () => RunEditor(null));
         AddToolBtn(actions, Loc.T("Импорт", "Import"), false, ImportSight);
@@ -168,19 +178,14 @@ sealed class MainForm : Form
     private Control BuildSidebar()
     {
         _navButtons = new FlatButton[4];
-        var side = new Panel { Dock = DockStyle.Left, Width = 190, BackColor = Theme.TopBar, Padding = new Padding(10, 12, 10, 10) };
+        var side = new Panel { Dock = DockStyle.Left, Width = 210, BackColor = Theme.TopBar };
         var stack = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            AutoScroll = false, BackColor = Theme.TopBar
+            AutoScroll = false, BackColor = Theme.TopBar, Padding = new Padding(14, 20, 14, 12)
         };
 
-        stack.Controls.Add(new Label
-        {
-            Text = "AimCore", Width = 168, Height = 36, Margin = new Padding(0, 0, 0, 8),
-            Font = new Font("Segoe UI Semibold", 12f), ForeColor = TextCol,
-            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0)
-        });
+        stack.Controls.Add(new BrandMark { Width = 182, Height = 62, Margin = new Padding(0, 0, 0, 16) });
         stack.Controls.Add(SectionLabel(Loc.T("БИБЛИОТЕКА", "LIBRARY")));
         stack.Controls.Add(NavButton(Loc.T("Прицел", "Crosshair"), 0));
         stack.Controls.Add(Divider());
@@ -192,26 +197,29 @@ sealed class MainForm : Form
         stack.Controls.Add(NavButton(Loc.T("Информация", "About"), 3));
 
         side.Controls.Add(stack);
+        side.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Color.FromArgb(20, 20, 24) });
         return side;
     }
 
     private static Label SectionLabel(string text) => new()
     {
-        Text = text, Width = 168, Height = 24, Margin = new Padding(4, 8, 0, 2),
-        Font = new Font("Segoe UI Semibold", 8f), ForeColor = Dim,
+        Text = text, Width = 182, Height = 24, Margin = new Padding(14, 10, 0, 4),
+        Font = Theme.Display(7.5f), ForeColor = Color.FromArgb(104, 104, 114),
         TextAlign = ContentAlignment.MiddleLeft
     };
 
     private static Panel Divider() => new()
     {
-        Width = 168, Height = 1, BackColor = Theme.Control, Margin = new Padding(4, 6, 0, 6)
+        Width = 182, Height = 1, BackColor = Color.FromArgb(24, 24, 28), Margin = new Padding(0, 8, 0, 8)
     };
 
     private FlatButton NavButton(string text, int index)
     {
         var b = new FlatButton
         {
-            Text = text, Width = 168, Height = 34, Margin = new Padding(0, 2, 0, 2), Tag = "nav"
+            Text = text, Width = 182, Height = 38, Margin = new Padding(0, 2, 0, 2), Tag = "nav",
+            Radius = 12, ShowBorder = false, ContentAlign = ContentAlignment.MiddleLeft,
+            TextPadding = new Padding(14, 0, 0, 0), Font = new Font("Segoe UI Semibold", 9.5f)
         };
         b.Click += (_, _) => ShowPage(index);
         _navButtons[index] = b;
@@ -222,8 +230,8 @@ sealed class MainForm : Form
     {
         var b = new FlatButton
         {
-            Text = text, AutoSize = true, MinimumSize = new Size(0, 30),
-            Padding = new Padding(7, 2, 7, 2), Margin = new Padding(0, 0, 4, 4)
+            Text = text, AutoSize = true, MinimumSize = new Size(0, 32),
+            Padding = new Padding(12, 2, 12, 2), Margin = new Padding(0, 0, 6, 6), Radius = 10
         };
         if (accent) b.Tag = "accent";
         b.Click += (_, _) => click();
@@ -320,13 +328,14 @@ sealed class MainForm : Form
 
     private Panel BuildSightTab()
     {
-        var page = new Panel { BackColor = Bg, Padding = new Padding(8) };
+        var page = new Panel { BackColor = Bg, Padding = new Padding(18, 16, 18, 16) };
         var split = new SplitContainer
         {
             Dock = DockStyle.Fill,
             SplitterDistance = 340,
             Panel1MinSize = 260,
-            BackColor = Bg
+            BackColor = Bg,
+            SplitterWidth = 10
         };
         _split = split;
         split.SizeChanged += (_, _) => { if (_splitReady) ApplySightSplit(); };
@@ -340,7 +349,7 @@ sealed class MainForm : Form
         split.Panel1.BackColor = Bg;
         split.Panel2.BackColor = Bg;
 
-        var left = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
+        var left = new Panel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(0, 0, 6, 0) };
         _thumbs = new ImageList { ImageSize = new Size(64, 64), ColorDepth = ColorDepth.Depth32Bit };
         _list = new ListView
         {
@@ -349,19 +358,19 @@ sealed class MainForm : Form
             MultiSelect = false,
             HideSelection = false,
             OwnerDraw = true,
-            BackColor = PanelBg,
+            BackColor = Bg,
             ForeColor = TextCol,
             BorderStyle = BorderStyle.None,
             LargeImageList = _thumbs
         };
         _list.DrawItem += DrawSightItem;
         _list.SelectedIndexChanged += (_, _) => OnSightSelected();
-        _favOnly = new CheckBox
+        _favOnly = new FlatCheck
         {
             Text = Loc.T("Только избранные", "Favorites only"),
             Dock = DockStyle.Top,
-            Height = 26,
-            ForeColor = TextCol
+            Height = 30,
+            AutoSize = false
         };
         _favOnly.CheckedChanged += (_, _) => RefreshSights(_current?.PngPath);
 
@@ -369,7 +378,7 @@ sealed class MainForm : Form
         left.Controls.Add(_favOnly);
         left.Controls.Add(BuildSightActions());
 
-        var right = new Panel { Dock = DockStyle.Fill, BackColor = Bg, AutoScroll = true };
+        var right = new Panel { Dock = DockStyle.Fill, BackColor = Bg, AutoScroll = true, Padding = new Padding(10, 0, 0, 0) };
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -377,7 +386,7 @@ sealed class MainForm : Form
             ColumnCount = 2,
             BackColor = Bg
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         _scale = Num(10, 1000, 100, 5);
@@ -385,18 +394,18 @@ sealed class MainForm : Form
         _offY = Num(-2000, 2000, 0, 1);
         _leanAngle = Num(0, 90, 30, 1);
 
-        _tint = new CheckBox { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
-        _tintBtn = new FlatButton { Width = 32, Height = 22, Radius = 4, BackColor = Color.White, Tag = Color.White };
+        _tint = new FlatCheck { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
+        _tintBtn = new FlatButton { Width = 34, Height = 24, Radius = 7, BackColor = Color.White, Tag = Color.White };
         _tintBtn.Click += (_, _) => PickTint();
         var tintRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = PanelBg };
         tintRow.Controls.Add(_tint);
         tintRow.Controls.Add(_tintBtn);
 
-        _glow = new CheckBox { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
-        _glowColorMode = new ComboBox { Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
+        _glow = new FlatCheck { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
+        _glowColorMode = new ComboBox { Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
         _glowColorMode.Items.AddRange(new object[] { Loc.T("Цвет прицела", "Crosshair color"), Loc.T("Свой цвет", "Custom color") });
         _glowColorMode.SelectedIndex = 0;
-        _glowColorBtn = new FlatButton { Width = 32, Height = 22, Radius = 4, BackColor = Color.White, Tag = Color.White };
+        _glowColorBtn = new FlatButton { Width = 34, Height = 24, Radius = 7, BackColor = Color.White, Tag = Color.White };
         _glowColorBtn.Click += (_, _) => PickGlowColor();
         var glowColorRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = PanelBg };
         glowColorRow.Controls.Add(_glowColorMode);
@@ -411,7 +420,7 @@ sealed class MainForm : Form
         _visMode.Items.AddRange(new object[] { Loc.T("По нажатию", "Toggle"), Loc.T("Удержание", "Hold"), Loc.T("Инверсия удержания", "Inverse hold") });
         _visMode.SelectedIndex = 0;
 
-        _lean = new CheckBox { Text = Loc.T("Наклон прицела", "Tilt crosshair"), AutoSize = true, ForeColor = TextCol };
+        _lean = new FlatCheck { Text = Loc.T("Наклон прицела", "Tilt crosshair"), AutoSize = true, ForeColor = TextCol };
         _leanLeft = new HotkeyBox { Width = 190 };
         _leanRight = new HotkeyBox { Width = 190 };
 
@@ -431,20 +440,22 @@ sealed class MainForm : Form
         Row(table, Loc.T("Угол наклона", "Tilt angle"), _leanAngle);
         Row(table, Loc.T("Наклон влево", "Tilt left"), _leanLeft);
         Row(table, Loc.T("Наклон вправо", "Tilt right"), _leanRight);
-        var reset = new FlatButton { Text = Loc.T("Сбросить настройки прицела", "Reset crosshair settings"), AutoSize = true, MinimumSize = new Size(0, 28), Padding = new Padding(8, 2, 8, 2) };
+        var reset = new FlatButton { Text = Loc.T("Сбросить настройки прицела", "Reset crosshair settings"), AutoSize = true, MinimumSize = new Size(0, 32), Padding = new Padding(12, 2, 12, 2), Radius = 10 };
         reset.Click += (_, _) => ResetSightSettings();
         Row(table, "", reset);
 
         _title = new Label
         {
             Dock = DockStyle.Top,
-            Height = 30,
-            Font = new Font("Segoe UI Semibold", 11f),
+            Height = 36,
+            Font = Theme.Display(15f),
             ForeColor = TextCol,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(2, 0, 0, 0),
             Text = "—"
         };
-        var previewHost = new Panel { Dock = DockStyle.Top, Height = 220, BackColor = Bg };
-        _preview = new PreviewBox { Dock = DockStyle.Left, Width = 220, BackColor = PanelBg };
+        var previewHost = new Panel { Dock = DockStyle.Top, Height = 234, BackColor = Bg, Padding = new Padding(0, 4, 0, 6) };
+        _preview = new PreviewBox { Dock = DockStyle.Left, Width = 224, BackColor = Bg };
         previewHost.Controls.Add(_preview);
 
         right.Controls.Add(table);
@@ -597,17 +608,17 @@ sealed class MainForm : Form
     {
         var g = e.Graphics;
         var b = e.Bounds;
+        using (var back = new SolidBrush(Bg)) g.FillRectangle(back, b);
         if (e.Item.Selected)
         {
-            using var border = new SolidBrush(Color.FromArgb(0, 120, 212));
-            g.FillRectangle(border, b);
-            using var fill = new SolidBrush(Color.FromArgb(30, 58, 86));
-            g.FillRectangle(fill, b.X + 2, b.Y + 2, b.Width - 4, b.Height - 4);
-        }
-        else
-        {
-            using var back = new SolidBrush(PanelBg);
-            g.FillRectangle(back, b);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var card = new Rectangle(b.X + 3, b.Y + 3, b.Width - 7, b.Height - 7);
+            using var path = Theme.RoundRect(card, 14);
+            using var fill = new SolidBrush(Color.FromArgb(22, 255, 255, 255));
+            g.FillPath(fill, path);
+            using var border = new Pen(Color.FromArgb(150, 255, 255, 255), 1f);
+            g.DrawPath(border, path);
+            g.SmoothingMode = SmoothingMode.None;
         }
         Image img = null;
         string key = e.Item.ImageKey;
@@ -615,8 +626,8 @@ sealed class MainForm : Form
         else if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _thumbs.Images.Count) img = _thumbs.Images[e.Item.ImageIndex];
         if (img != null)
             g.DrawImage(img, b.X + (b.Width - img.Width) / 2, b.Y + 2, img.Width, img.Height);
-        var textRect = new Rectangle(b.X + 2, b.Y + 66, b.Width - 4, Math.Max(14, b.Height - 68));
-        TextRenderer.DrawText(g, e.Item.Text, _list.Font, textRect, TextCol,
+        var textRect = new Rectangle(b.X + 4, b.Y + 66, b.Width - 8, Math.Max(14, b.Height - 70));
+        TextRenderer.DrawText(g, e.Item.Text, _list.Font, textRect, e.Item.Selected ? TextCol : Dim,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
@@ -778,9 +789,9 @@ sealed class MainForm : Form
         {
             Text = label,
             AutoSize = true,
-            ForeColor = TextCol,
+            ForeColor = Dim,
             Anchor = AnchorStyles.Left,
-            Margin = new Padding(0, 8, 8, 0)
+            Margin = new Padding(0, 9, 10, 0)
         }, 0, row);
         c.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         c.Margin = new Padding(0, 4, 0, 4);
@@ -789,11 +800,11 @@ sealed class MainForm : Form
 
     private Panel BuildWorkshopTab()
     {
-        var page = new Panel { BackColor = Bg, Padding = new Padding(10) };
+        var page = new Panel { BackColor = Bg, Padding = new Padding(18, 16, 18, 16) };
 
-        var top = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Bg };
-        var searchBox = new Panel { Location = new Point(0, 6), Size = new Size(230, 28), BackColor = Theme.Control };
-        _wsSearch = new TextBox { Location = new Point(8, 5), Width = 214, BorderStyle = BorderStyle.None, PlaceholderText = Loc.T("Поиск по названию…", "Search by name…") };
+        var top = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Bg };
+        var searchBox = new InputShell { Location = new Point(0, 6), Size = new Size(260, 34), Fill = Theme.Control, Pill = true };
+        _wsSearch = new TextBox { Location = new Point(16, 8), Width = 228, BorderStyle = BorderStyle.None, PlaceholderText = Loc.T("Поиск по названию…", "Search by name…") };
         searchBox.Click += (_, _) => _wsSearch.Focus();
         searchBox.Controls.Add(_wsSearch);
         _wsSearch.KeyDown += (_, e) =>
@@ -802,9 +813,9 @@ sealed class MainForm : Form
             e.SuppressKeyPress = true;
             LoadWorkshopPage(1);
         };
-        var find = new FlatButton { Text = Loc.T("Найти", "Search"), Location = new Point(238, 5), Size = new Size(76, 30), Tag = "accent" };
+        var find = new FlatButton { Text = Loc.T("Найти", "Search"), Location = new Point(266, 6), Size = new Size(80, 34), Tag = "accent", Pill = true };
         find.Click += (_, _) => LoadWorkshopPage(1);
-        _wsSort = new ComboBox { Location = new Point(326, 8), Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+        _wsSort = new ComboBox { Location = new Point(354, 11), Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
         _wsSort.Items.AddRange(new object[] { Loc.T("Популярные за неделю", "Popular this week"), Loc.T("Лучшие за всё время", "Top of all time"), Loc.T("Новые", "Newest") });
         _wsSort.SelectedIndex = 0;
         _wsSort.SelectedIndexChanged += (_, _) => { if (_wsLoaded) LoadWorkshopPage(1); };
@@ -828,12 +839,12 @@ sealed class MainForm : Form
             AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Text = Loc.T("Выберите прицел в каталоге.", "Select a crosshair in the catalog.")
         };
 
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 42, BackColor = Bg };
-        _wsPrev = new FlatButton { Text = "◀", Location = new Point(0, 6), Size = new Size(36, 30) };
-        var pageBox = new Panel { Location = new Point(42, 6), Size = new Size(54, 30), BackColor = Theme.Control };
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 46, BackColor = Bg };
+        _wsPrev = new FlatButton { Text = "◀", Location = new Point(0, 6), Size = new Size(34, 34), Pill = true };
+        var pageBox = new InputShell { Location = new Point(40, 6), Size = new Size(60, 34), Pill = true };
         _wsPageBox = new TextBox
         {
-            Location = new Point(7, 5), Size = new Size(40, 20), BorderStyle = BorderStyle.None,
+            Location = new Point(15, 8), Size = new Size(30, 20), BorderStyle = BorderStyle.None,
             TextAlign = HorizontalAlignment.Center, MaxLength = 6
         };
         pageBox.Click += (_, _) => _wsPageBox.Focus();
@@ -848,11 +859,11 @@ sealed class MainForm : Form
         pageBox.Controls.Add(_wsPageBox);
         _wsPage = new Label
         {
-            Location = new Point(100, 6), Size = new Size(146, 30), ForeColor = Dim,
+            Location = new Point(108, 6), Size = new Size(146, 34), ForeColor = Dim,
             TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Text = Loc.T("из —", "of —")
         };
-        _wsNext = new FlatButton { Text = "▶", Location = new Point(250, 6), Size = new Size(36, 30) };
-        _wsGo = new FlatButton { Text = Loc.T("Перейти", "Go"), Location = new Point(294, 6), Size = new Size(76, 30) };
+        _wsNext = new FlatButton { Text = "▶", Location = new Point(258, 6), Size = new Size(34, 34), Pill = true };
+        _wsGo = new FlatButton { Text = Loc.T("Перейти", "Go"), Location = new Point(298, 6), Size = new Size(84, 34), Pill = true };
         _wsPrev.Click += (_, _) => { if (_wsData != null && _wsData.Page > 1) LoadWorkshopPage(_wsData.Page - 1); };
         _wsNext.Click += (_, _) => { if (_wsData != null && _wsData.Page < _wsData.TotalPages) LoadWorkshopPage(_wsData.Page + 1); };
         _wsGo.Click += (_, _) => GoToTypedWorkshopPage();
@@ -869,9 +880,9 @@ sealed class MainForm : Form
             WrapContents = false, BackColor = WsSelectedBack
         };
         var actionFont = new Font("Segoe UI", 8.25f);
-        _wsImportSteam = new FlatButton { Text = Loc.T("Импорт из Steam", "Import from Steam"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4) };
-        _wsOpen = new FlatButton { Text = Loc.T("Открыть в Steam", "Open in Steam"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Enabled = false };
-        _wsDownload = new FlatButton { Text = Loc.T("Скачать в библиотеку", "Download to library"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Tag = "accent", Enabled = false };
+        _wsImportSteam = new FlatButton { Text = Loc.T("Импорт из Steam", "Import from Steam"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Radius = 9 };
+        _wsOpen = new FlatButton { Text = Loc.T("Открыть в Steam", "Open in Steam"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Radius = 9, Enabled = false };
+        _wsDownload = new FlatButton { Text = Loc.T("Скачать в библиотеку", "Download to library"), Size = new Size(120, 28), Font = actionFont, Margin = new Padding(0, 0, 0, 4), Tag = "accent", Radius = 9, Enabled = false };
         _wsImportSteam.Click += (_, _) => ImportFromSteam();
         _wsOpen.Click += (_, _) => OpenSelectedInSteam();
         _wsDownload.Click += (_, _) => DownloadSelectedWorkshop();
@@ -1125,7 +1136,7 @@ sealed class MainForm : Form
     {
         var bmp = new Bitmap(size, size);
         using var g = Graphics.FromImage(bmp);
-        g.Clear(Color.FromArgb(24, 24, 28));
+        g.Clear(Color.FromArgb(10, 10, 13));
         float scale = Math.Min((float)size / src.Width, (float)size / src.Height);
         int w = Math.Max(1, (int)Math.Round(src.Width * scale));
         int h = Math.Max(1, (int)Math.Round(src.Height * scale));
@@ -1182,7 +1193,7 @@ sealed class MainForm : Form
     private void SetWorkshopStatus(string text, bool error)
     {
         _wsStatus.Text = text;
-        _wsStatus.ForeColor = error ? Color.FromArgb(240, 120, 120) : Dim;
+        _wsStatus.ForeColor = error ? Theme.Danger : Dim;
     }
 
     private static HashSet<string> LibraryWorkshopIds()
@@ -1263,7 +1274,7 @@ sealed class MainForm : Form
 
     private Panel BuildOptionsTab()
     {
-        var page = new Panel { BackColor = Bg, Padding = new Padding(12) };
+        var page = new Panel { BackColor = Bg, Padding = new Padding(22, 18, 22, 18) };
         var flow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -1273,10 +1284,10 @@ sealed class MainForm : Form
             BackColor = Bg
         };
 
-        var langGroup = Group(Loc.T("Язык", "Language"), 420);
-        langGroup.Height = 68;
-        langGroup.Controls.Add(new Label { Text = Loc.T("Язык интерфейса:", "Interface language:"), AutoSize = true, ForeColor = Dim, Location = new Point(10, 34) });
-        var langCombo = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(170, 30) };
+        var langGroup = Group(Loc.T("Язык", "Language"), 560);
+        langGroup.Height = 78;
+        langGroup.Controls.Add(new Label { Text = Loc.T("Язык интерфейса:", "Interface language:"), AutoSize = true, ForeColor = Dim, Location = new Point(16, 40) });
+        var langCombo = new ComboBox { Width = 210, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(186, 36) };
         langCombo.Items.AddRange(new object[] { "Русский", "English" });
         langCombo.SelectedIndex = Loc.IsEnglish ? 1 : 0;
         langCombo.SelectedIndexChanged += (_, _) =>
@@ -1291,7 +1302,7 @@ sealed class MainForm : Form
         langGroup.Controls.Add(langCombo);
         flow.Controls.Add(langGroup);
 
-        var launch = Group(Loc.T("Запуск", "Startup"), 420);
+        var launch = Group(Loc.T("Запуск", "Startup"), 560);
         var cbAuto = Check(Loc.T("Запускать вместе с Windows", "Launch with Windows"), AppConfig.Autostart);
         cbAuto.CheckedChanged += (_, _) =>
         {
@@ -1309,19 +1320,19 @@ sealed class MainForm : Form
         launch.Controls.Add(cbMin);
         launch.Controls.Add(cbMinTray);
         launch.Controls.Add(cbCloseTray);
-        int ly = 28;
+        int ly = 38;
         foreach (var cb in new[] { cbAuto, cbMin, cbMinTray, cbCloseTray })
         {
-            cb.Location = new Point(12, ly);
+            cb.Location = new Point(16, ly);
             cb.Margin = Padding.Empty;
-            ly += 26;
+            ly += 28;
         }
-        launch.Height = 138;
+        launch.Height = 158;
 
-        var screenGroup = Group(Loc.T("Экран", "Display"), 420);
-        screenGroup.Height = 68;
-        screenGroup.Controls.Add(new Label { Text = Loc.T("Монитор для оверлея:", "Overlay monitor:"), AutoSize = true, ForeColor = Dim, Location = new Point(10, 34) });
-        _displayCombo = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(170, 30) };
+        var screenGroup = Group(Loc.T("Экран", "Display"), 560);
+        screenGroup.Height = 78;
+        screenGroup.Controls.Add(new Label { Text = Loc.T("Монитор для оверлея:", "Overlay monitor:"), AutoSize = true, ForeColor = Dim, Location = new Point(16, 40) });
+        _displayCombo = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(186, 36) };
         for (int i = 0; i < Screen.AllScreens.Length; i++)
         {
             var b = Screen.AllScreens[i].Bounds;
@@ -1336,36 +1347,38 @@ sealed class MainForm : Form
         };
         screenGroup.Controls.Add(_displayCombo);
 
-        var switchGroup = Group(Loc.T("Смена прицела", "Crosshair switching"), 420);
-        _switchKeys = new HotkeyBox { Width = 260 };
+        var switchGroup = Group(Loc.T("Смена прицела", "Crosshair switching"), 560);
+        _switchKeys = new HotkeyBox { Width = 280 };
         _switchKeys.KeysChanged += (_, _) =>
         {
             AppConfig.SwitchKeys = _switchKeys.Value;
             AppConfig.Save();
             _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
         };
-        switchGroup.Controls.Add(new Label { Text = Loc.T("Горячая клавиша переключения на следующий прицел:", "Hotkey to switch to the next crosshair:"), AutoSize = true, ForeColor = Dim, Location = new Point(10, 28) });
-        _switchKeys.Location = new Point(10, 52);
+        switchGroup.Controls.Add(new Label { Text = Loc.T("Горячая клавиша переключения на следующий прицел:", "Hotkey to switch to the next crosshair:"), AutoSize = true, ForeColor = Dim, Location = new Point(16, 36) });
+        _switchKeys.Location = new Point(16, 60);
         switchGroup.Controls.Add(_switchKeys);
-        switchGroup.Height = 90;
+        switchGroup.Height = 100;
 
         var procGroup = Group(Loc.T("Списки процессов", "Process lists"), 560);
-        _rbBlack = new RadioButton { Text = Loc.T("Чёрный список", "Blacklist"), AutoSize = true, Checked = !AppConfig.WhitelistMode, Location = new Point(10, 28), ForeColor = TextCol };
-        _rbWhite = new RadioButton { Text = Loc.T("Белый список", "Whitelist"), AutoSize = true, Checked = AppConfig.WhitelistMode, Location = new Point(150, 28), ForeColor = TextCol };
+        _rbBlack = new FlatRadio { Text = Loc.T("Чёрный список", "Blacklist"), AutoSize = true, Checked = !AppConfig.WhitelistMode, Location = new Point(16, 36), ForeColor = TextCol };
+        _rbWhite = new FlatRadio { Text = Loc.T("Белый список", "Whitelist"), AutoSize = true, Checked = AppConfig.WhitelistMode, Location = new Point(176, 36), ForeColor = TextCol };
         _rbBlack.CheckedChanged += (_, _) => { if (_rbBlack.Checked) { AppConfig.WhitelistMode = false; AppConfig.Save(); ReloadProcList(); _overlay.ApplySettings(); } };
         _rbWhite.CheckedChanged += (_, _) => { if (_rbWhite.Checked) { AppConfig.WhitelistMode = true; AppConfig.Save(); ReloadProcList(); _overlay.ApplySettings(); } };
-        _procLabel = new Label { AutoSize = true, ForeColor = Dim, Location = new Point(10, 54) };
-        _procList = new ListBox { Location = new Point(10, 76), Size = new Size(520, 150), BackColor = Bg, ForeColor = TextCol, BorderStyle = BorderStyle.None };
-        _procCombo = new ComboBox { Location = new Point(10, 234), Width = 300, DropDownStyle = ComboBoxStyle.DropDown };
-        AddOptBtn(procGroup, Loc.T("Добавить", "Add"), 320, 234, AddProc);
-        AddOptBtn(procGroup, Loc.T("Удалить", "Remove"), 410, 234, RemoveProc);
-        AddOptBtn(procGroup, Loc.T("Обновить", "Refresh"), 320, 270, FillProcCombo);
+        _procLabel = new Label { AutoSize = true, ForeColor = Dim, Location = new Point(16, 64) };
+        var listShell = new InputShell { Location = new Point(16, 88), Size = new Size(528, 150), Fill = Theme.Control, Radius = 12, Padding = new Padding(6) };
+        _procList = new ListBox { Dock = DockStyle.Fill, BackColor = Theme.Control, ForeColor = TextCol, BorderStyle = BorderStyle.None };
+        listShell.Controls.Add(_procList);
+        _procCombo = new ComboBox { Location = new Point(16, 248), Width = 300, DropDownStyle = ComboBoxStyle.DropDown };
+        AddOptBtn(procGroup, Loc.T("Добавить", "Add"), 328, 248, AddProc);
+        AddOptBtn(procGroup, Loc.T("Удалить", "Remove"), 420, 248, RemoveProc);
+        AddOptBtn(procGroup, Loc.T("Обновить", "Refresh"), 328, 286, FillProcCombo);
         procGroup.Controls.Add(_rbBlack);
         procGroup.Controls.Add(_rbWhite);
         procGroup.Controls.Add(_procLabel);
-        procGroup.Controls.Add(_procList);
+        procGroup.Controls.Add(listShell);
         procGroup.Controls.Add(_procCombo);
-        procGroup.Height = 308;
+        procGroup.Height = 328;
 
         flow.Controls.Add(launch);
         flow.Controls.Add(screenGroup);
@@ -1379,7 +1392,7 @@ sealed class MainForm : Form
 
     private void AddOptBtn(Control parent, string text, int x, int y, Action click)
     {
-        var b = new FlatButton { Text = text, Location = new Point(x, y), Width = 84, Height = 28 };
+        var b = new FlatButton { Text = text, Location = new Point(x, y), Width = 84, Height = 28, Radius = 9 };
         b.Click += (_, _) => click();
         parent.Controls.Add(b);
     }
@@ -1388,7 +1401,7 @@ sealed class MainForm : Form
         => new() { Text = title, Width = width, Height = 120 };
 
     private static CheckBox Check(string text, bool value)
-        => new() { Text = text, AutoSize = true, Checked = value, ForeColor = TextCol, Margin = new Padding(8, 6, 0, 0) };
+        => new FlatCheck { Text = text, AutoSize = true, Checked = value, ForeColor = TextCol, Margin = new Padding(8, 6, 0, 0) };
 
     private void ReloadProcList()
     {
@@ -1447,15 +1460,16 @@ sealed class MainForm : Form
 
     private Panel BuildInfoTab()
     {
-        var page = new Panel { BackColor = Bg, Padding = new Padding(18) };
+        var page = new Panel { BackColor = Bg, Padding = new Padding(26, 22, 26, 22) };
+        var brand = new BrandMark { Dock = DockStyle.Top, Height = 78, TitleSize = 22f, Subtitle = "CROSSHAIR OVERLAY" };
         var text = new Label
         {
             Dock = DockStyle.Fill,
             AutoSize = false,
             UseMnemonic = false,
-            ForeColor = TextCol,
+            ForeColor = Dim,
+            Font = new Font("Segoe UI", 9.5f),
             Text =
-                "AimCore\n" +
                 "made by Cryx & OpenCode\n\n" +
                 Loc.T(
                     "Свободная реализация оверлея прицела без демо-ограничений и водяных знаков.\n\n" +
@@ -1488,6 +1502,7 @@ sealed class MainForm : Form
                     "Settings and crosshair files are stored in the data folder next to the program.")
         };
         page.Controls.Add(text);
+        page.Controls.Add(brand);
         return page;
     }
 }

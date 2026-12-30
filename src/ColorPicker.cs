@@ -102,7 +102,7 @@ sealed class ColorSvBox : Control
         using (var pen = new Pen(Color.FromArgb(200, 0, 0, 0), 3f)) g.DrawEllipse(pen, mx - 5, my - 5, 10, 10);
         using (var pen = new Pen(Color.White, 1.5f)) g.DrawEllipse(pen, mx - 5, my - 5, 10, 10);
         g.SmoothingMode = SmoothingMode.None;
-        using var border = new Pen(Theme.Control, 1f);
+        using var border = new Pen(Theme.Border, 1f);
         g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
     }
 
@@ -160,7 +160,7 @@ sealed class ColorHueBar : Control
             };
             g.FillRectangle(brush, rect);
         }
-        using var border = new Pen(Theme.Control, 1f);
+        using var border = new Pen(Theme.Border, 1f);
         g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
         int y = (int)Math.Round(Math.Clamp(Hue, 0f, 360f) / 360f * (Height - 1));
         using (var dark = new SolidBrush(Color.FromArgb(200, 0, 0, 0))) g.FillRectangle(dark, 0, y - 2, Width, 5);
@@ -225,7 +225,7 @@ sealed class ColorPickerForm : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(416, 424);
+        ClientSize = new Size(416, 434);
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 9f);
@@ -262,8 +262,8 @@ sealed class ColorPickerForm : Form
         for (int i = 0; i < 4; i++)
             _hsv[i] = AddField(hsvLabels[i], 12 + i * 66, 314);
 
-        _code = new TextBox { Location = new Point(7, 5), Width = 278, BorderStyle = BorderStyle.None, MaxLength = 24 };
-        var codeHost = new Panel { Location = new Point(12, 344), Size = new Size(290, 26), BackColor = Theme.Control };
+        _code = new TextBox { Location = new Point(14, 8), Width = 262, BorderStyle = BorderStyle.None, MaxLength = 24 };
+        var codeHost = new InputShell { Location = new Point(12, 344), Size = new Size(290, 32), Pill = true, Fill = Theme.Control };
         codeHost.Click += (_, _) => _code.Focus();
         codeHost.Controls.Add(_code);
         Controls.Add(codeHost);
@@ -282,8 +282,8 @@ sealed class ColorPickerForm : Form
         _code.Leave += (_, _) => SyncFields();
         _code.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.Handled = true; e.SuppressKeyPress = true; SyncFields(true); } };
 
-        var ok = new FlatButton { Text = "OK", Location = new Point(238, 382), Size = new Size(80, 28), Tag = "accent", DialogResult = DialogResult.OK };
-        var cancel = new FlatButton { Text = Loc.T("Отмена", "Cancel"), Location = new Point(326, 382), Size = new Size(78, 28), DialogResult = DialogResult.Cancel };
+        var ok = new FlatButton { Text = "OK", Location = new Point(236, 388), Size = new Size(82, 32), Tag = "accent", Pill = true, DialogResult = DialogResult.OK };
+        var cancel = new FlatButton { Text = Loc.T("Отмена", "Cancel"), Location = new Point(326, 388), Size = new Size(78, 32), Pill = true, DialogResult = DialogResult.Cancel };
         Controls.Add(ok);
         Controls.Add(cancel);
         CancelButton = cancel;
@@ -294,13 +294,13 @@ sealed class ColorPickerForm : Form
 
     private TextBox AddField(string label, int x, int y)
     {
-        var host = new Panel { Location = new Point(x, y), Size = new Size(62, 26), BackColor = Theme.Control };
+        var host = new InputShell { Location = new Point(x, y), Size = new Size(62, 28), Radius = 9, Fill = Theme.Control };
         host.Controls.Add(new Label
         {
             Text = label, AutoSize = true, ForeColor = Theme.Dim, Font = new Font("Segoe UI", 8.25f),
-            Location = new Point(6, 6), BackColor = Theme.Control
+            Location = new Point(8, 7), BackColor = Theme.Control
         });
-        var box = new TextBox { Location = new Point(21, 5), Width = 37, BorderStyle = BorderStyle.None, MaxLength = 4, TextAlign = HorizontalAlignment.Center };
+        var box = new TextBox { Location = new Point(23, 6), Width = 35, BorderStyle = BorderStyle.None, MaxLength = 4, TextAlign = HorizontalAlignment.Center };
         host.Controls.Add(box);
         Controls.Add(host);
         return box;

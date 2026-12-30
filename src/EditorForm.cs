@@ -22,7 +22,7 @@ sealed class PixelCanvas : Control
     {
         DoubleBuffered = true;
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
-        BackColor = Color.FromArgb(24, 24, 26);
+        BackColor = Color.FromArgb(8, 8, 10);
     }
 
     public void SetBitmap(Bitmap bmp)
@@ -139,10 +139,15 @@ sealed class ShapeButton : Control
         g.Clear(Parent?.BackColor ?? Theme.Surface);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var path = Theme.RoundRect(rect, 6);
+        using var path = Theme.RoundRect(rect, 10);
         using var fill = new SolidBrush(Selected ? Theme.Accent : _hover ? Theme.ControlHover : Theme.Control);
         g.FillPath(fill, path);
-        SightGenerator.DrawShape(g, Shape, Width / 2f, Height / 2f, 8f, 1.6f, Selected ? Color.White : Color.FromArgb(220, 220, 230));
+        if (!Selected)
+        {
+            using var border = new Pen(_hover ? Theme.BorderHover : Theme.Border, 1f);
+            g.DrawPath(border, path);
+        }
+        SightGenerator.DrawShape(g, Shape, Width / 2f, Height / 2f, 8f, 1.6f, Selected ? Theme.AccentText : Theme.Text);
     }
 }
 
@@ -225,8 +230,8 @@ sealed class EditorForm : Form
 
         var top = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 42, BackColor = Theme.TopBar,
-            Padding = new Padding(8, 7, 8, 7), WrapContents = false
+            Dock = DockStyle.Top, Height = 48, BackColor = Theme.TopBar,
+            Padding = new Padding(14, 9, 14, 9), WrapContents = false
         };
         _toolButtons = new List<(FlatButton Button, EditorTool Tool)>();
         AddTool(top, Loc.T("Кисть", "Pen"), EditorTool.Pen);
@@ -238,33 +243,37 @@ sealed class EditorForm : Form
         _redoBtn = AddButton(top, Loc.T("Повторить", "Redo"), Redo);
         AddButton(top, "−", () => { _canvas.SetZoom(_canvas.Zoom - 2); _zoomLabel.Text = Loc.T("Масштаб: ", "Zoom: ") + _canvas.Zoom + "x"; });
         AddButton(top, "+", () => { _canvas.SetZoom(_canvas.Zoom + 2); _zoomLabel.Text = Loc.T("Масштаб: ", "Zoom: ") + _canvas.Zoom + "x"; });
-        _zoomLabel = new Label { Text = Loc.T("Масштаб: 10x", "Zoom: 10x"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(4, 8, 8, 0) };
+        _zoomLabel = new Label { Text = Loc.T("Масштаб: 10x", "Zoom: 10x"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(8, 9, 8, 0) };
         top.Controls.Add(_zoomLabel);
 
-        _sizeCombo = new ComboBox { Width = 70, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(8, 6, 4, 0) };
+        _sizeCombo = new ComboBox { Width = 74, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(10, 7, 4, 0) };
         _sizeCombo.Items.AddRange(new object[] { "32", "64", "128", "256" });
         _sizeCombo.SelectedIndex = 1;
         top.Controls.Add(_sizeCombo);
         AddButton(top, Loc.T("Новый холст", "New canvas"), NewCanvas);
 
-        var canvasPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(10) };
-        _canvas.Location = new Point(10, 10);
+        var canvasPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(16) };
+        _canvas.Location = new Point(16, 16);
         canvasPanel.Controls.Add(_canvas);
 
         var gen = BuildGeneratorPanel();
 
         var bottom = new FlowLayoutPanel
         {
-            Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.LeftToRight,
-            BackColor = Theme.TopBar, Padding = new Padding(10, 8, 10, 8), WrapContents = false
+            Dock = DockStyle.Bottom, Height = 58, FlowDirection = FlowDirection.LeftToRight,
+            BackColor = Theme.TopBar, Padding = new Padding(14, 12, 14, 12), WrapContents = false
         };
-        bottom.Controls.Add(new Label { Text = Loc.T("Имя:", "Name:"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 7, 6, 0) });
-        _nameBox = new TextBox { Width = 220, Margin = new Padding(0, 4, 8, 0), Text = path == null ? "new-crosshair" : Path.GetFileNameWithoutExtension(path) };
-        bottom.Controls.Add(_nameBox);
+        bottom.Controls.Add(new Label { Text = Loc.T("Имя:", "Name:"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 9, 8, 0) });
+        var nameShell = new InputShell { Width = 240, Height = 34, Radius = 10, Fill = Theme.Control, Margin = new Padding(0, 0, 8, 0) };
+        _nameBox = new TextBox { Location = new Point(12, 8), Width = 216, BorderStyle = BorderStyle.None, Text = path == null ? "new-crosshair" : Path.GetFileNameWithoutExtension(path) };
+        nameShell.Click += (_, _) => _nameBox.Focus();
+        nameShell.Controls.Add(_nameBox);
+        bottom.Controls.Add(nameShell);
         AddButton(bottom, Loc.T("Сохранить", "Save"), () => Save(true), accent: true);
         AddButton(bottom, Loc.T("Отмена", "Cancel"), () => { _dirty = false; DialogResult = DialogResult.Cancel; Close(); });
 
         Controls.Add(canvasPanel);
+        Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.Border });
         Controls.Add(gen);
         Controls.Add(bottom);
         Controls.Add(top);
@@ -277,7 +286,7 @@ sealed class EditorForm : Form
 
     private void AddTool(FlowLayoutPanel parent, string text, EditorTool tool)
     {
-        var b = new FlatButton { Text = text, Width = 76, Height = 28, Margin = new Padding(0, 0, 4, 0) };
+        var b = new FlatButton { Text = text, Width = 80, Height = 30, Margin = new Padding(0, 0, 6, 0), Radius = 10 };
         b.Click += (_, _) => SelectTool(tool);
         _toolButtons.Add((b, tool));
         parent.Controls.Add(b);
@@ -297,8 +306,8 @@ sealed class EditorForm : Form
     {
         var b = new FlatButton
         {
-            Text = text, AutoSize = true, MinimumSize = new Size(0, 28),
-            Padding = new Padding(8, 2, 8, 2), Margin = new Padding(4, 0, 0, 0)
+            Text = text, AutoSize = true, MinimumSize = new Size(0, 30),
+            Padding = new Padding(12, 2, 12, 2), Margin = new Padding(6, 0, 0, 0), Radius = accent ? 15 : 10
         };
         if (accent) b.Tag = "accent";
         b.Click += (_, _) => click();
@@ -309,15 +318,15 @@ sealed class EditorForm : Form
     private Panel BuildGeneratorPanel()
     {
         const int W = 326;
-        var panel = new Panel { Dock = DockStyle.Right, Width = 370, BackColor = Theme.Surface, Padding = new Padding(12, 8, 12, 8) };
+        var panel = new Panel { Dock = DockStyle.Right, Width = 380, BackColor = Theme.Surface, Padding = new Padding(16, 12, 16, 12) };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Surface };
         panel.Controls.Add(flow);
 
-        flow.Controls.Add(new Label { Text = Loc.T("Конструктор", "Constructor"), AutoSize = true, ForeColor = Theme.Text, Font = new Font("Segoe UI Semibold", 10f), Margin = new Padding(0, 0, 0, 2) });
-        _shapeLabel = new Label { Text = Loc.T("Форма: Точка", "Shape: Dot"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 0, 0, 4) };
+        flow.Controls.Add(new Label { Text = Loc.T("Конструктор", "Constructor"), AutoSize = true, ForeColor = Theme.Text, Font = Theme.Display(12.5f), Margin = new Padding(0, 0, 0, 4) });
+        _shapeLabel = new Label { Text = Loc.T("Форма: Точка", "Shape: Dot"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 0, 0, 6) };
         flow.Controls.Add(_shapeLabel);
 
-        var grid = new Panel { Width = W, Height = 120, Margin = new Padding(0, 0, 0, 2), BackColor = Theme.Surface };
+        var grid = new Panel { Width = W, Height = 126, Margin = new Padding(0, 0, 0, 4), BackColor = Theme.Surface };
         var shapeDefs = ShapeDefs;
         for (int i = 0; i < shapeDefs.Length; i++)
         {
@@ -326,8 +335,8 @@ sealed class EditorForm : Form
             {
                 Shape = def.Shape,
                 AccessibleName = def.Name,
-                Size = new Size(51, 36),
-                Location = new Point((i % 5) * ((W - 51) / 4), (i / 5) * 40)
+                Size = new Size(54, 38),
+                Location = new Point((i % 5) * ((W - 54) / 4), (i / 5) * 42)
             };
             _tip.SetToolTip(b, def.Name);
             b.Click += (_, _) => SelectShape(def.Shape, def.Name, true);
@@ -365,14 +374,14 @@ sealed class EditorForm : Form
         _scale = new NumBox(0.1m, 8m, 1m, 0.1m, 1) { Width = 150 };
         flow.Controls.Add(Row(Loc.T("Масштаб", "Scale"), _scale, W, "x"));
 
-        var genBtn = new FlatButton { Text = Loc.T("Сгенерировать", "Generate"), Width = W, Height = 30, Margin = new Padding(0, 8, 0, 0) };
+        var genBtn = new FlatButton { Text = Loc.T("Сгенерировать", "Generate"), Width = W, Height = 34, Margin = new Padding(0, 10, 0, 0), Tag = "accent", Radius = 12 };
         genBtn.Click += (_, _) => Generate();
         flow.Controls.Add(genBtn);
 
         flow.Controls.Add(new Label
         {
             Text = Loc.T("ЛКМ — рисовать, ПКМ — стирать.\nCtrl+Z / Ctrl+Y — отмена и повтор.\nЗелёный крест — центр экрана.", "LMB — draw, RMB — erase.\nCtrl+Z / Ctrl+Y — undo and redo.\nGreen cross — screen center."),
-            AutoSize = false, Width = W, Height = 56, ForeColor = Theme.Dim, Margin = new Padding(0, 10, 0, 0)
+            AutoSize = false, Width = W, Height = 56, ForeColor = Theme.Dim, Margin = new Padding(0, 14, 0, 0)
         });
 
         SelectShape(GenShape.Dot, Loc.T("Точка", "Dot"), false);
@@ -384,7 +393,7 @@ sealed class EditorForm : Form
     private static Label Section(string text) => new()
     {
         Text = text, AutoSize = true, ForeColor = Theme.Text,
-        Font = new Font("Segoe UI Semibold", 9f), Margin = new Padding(0, 8, 0, 3)
+        Font = Theme.Display(9.5f), Margin = new Padding(0, 12, 0, 4)
     };
 
     private static NumBox Number(int min, int max, int value)
@@ -395,7 +404,7 @@ sealed class EditorForm : Form
         var p = new Panel { Width = width, Height = 28, Margin = new Padding(0, 0, 0, 2), BackColor = Theme.Surface };
         p.Controls.Add(new Label
         {
-            Text = label, AutoSize = false, Width = 102, Height = 23, ForeColor = Color.FromArgb(200, 200, 208),
+            Text = label, AutoSize = false, Width = 102, Height = 23, ForeColor = Theme.Dim,
             TextAlign = ContentAlignment.MiddleLeft, Location = new Point(0, 2)
         });
         c.Location = new Point(104, c is NumBox ? 1 : 2);
@@ -412,7 +421,7 @@ sealed class EditorForm : Form
 
     private void AddColorRow(FlowLayoutPanel flow, string label, Color color, bool fill, int width)
     {
-        var swatch = new FlatButton { Width = 52, Height = 23, Radius = 4, BackColor = color, Tag = color };
+        var swatch = new FlatButton { Width = 52, Height = 23, Radius = 7, BackColor = color, Tag = color };
         var hex = new Label
         {
             Text = ColorCode.ToHex(color), AutoSize = false, Width = 100, Height = 23, ForeColor = Theme.Dim,
@@ -601,18 +610,21 @@ sealed class InputDialog : Form
         Text = title;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(340, 120);
+        ClientSize = new Size(360, 140);
         MaximizeBox = false;
         MinimizeBox = false;
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 9f);
 
-        Controls.Add(new Label { Text = label, AutoSize = true, Location = new Point(12, 12) });
-        _box = new TextBox { Text = initial, Location = new Point(12, 36), Width = 316 };
-        Controls.Add(_box);
-        var ok = new FlatButton { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(172, 76), Width = 74, Height = 28, Tag = "accent" };
-        var cancel = new FlatButton { Text = Loc.T("Отмена", "Cancel"), DialogResult = DialogResult.Cancel, Location = new Point(254, 76), Width = 74, Height = 28 };
+        Controls.Add(new Label { Text = label, AutoSize = true, Location = new Point(16, 14), ForeColor = Theme.Dim });
+        var shell = new InputShell { Location = new Point(16, 40), Size = new Size(328, 36), Radius = 10, Fill = Theme.Control };
+        _box = new TextBox { Text = initial, Location = new Point(12, 9), Width = 304, BorderStyle = BorderStyle.None };
+        shell.Click += (_, _) => _box.Focus();
+        shell.Controls.Add(_box);
+        Controls.Add(shell);
+        var ok = new FlatButton { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(178, 94), Width = 78, Height = 32, Tag = "accent", Pill = true };
+        var cancel = new FlatButton { Text = Loc.T("Отмена", "Cancel"), DialogResult = DialogResult.Cancel, Location = new Point(264, 94), Width = 80, Height = 32, Pill = true };
         Controls.Add(ok);
         Controls.Add(cancel);
         AcceptButton = ok;

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 namespace AimCore;
@@ -86,15 +87,17 @@ sealed class HotkeyBox : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(BackColor);
-        var textRect = new Rectangle(8, 0, Width - 14, Height);
-        TextRenderer.DrawText(g, Text, Font, textRect, ForeColor,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-        if (Focused)
-        {
-            using var pen = new Pen(Theme.Accent, 1f);
-            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        }
+        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        using var path = Theme.RoundRect(rect, 10);
+        using var fill = new SolidBrush(Enabled ? Theme.Control : Theme.Surface);
+        g.FillPath(fill, path);
+        using var border = new Pen(Focused ? Color.FromArgb(190, 255, 255, 255) : Theme.Border, 1f);
+        g.DrawPath(border, path);
+        var textRect = new Rectangle(12, 0, Math.Max(0, Width - 22), Height);
+        TextRenderer.DrawText(g, Text, Font, textRect, Enabled ? ForeColor : Theme.Dim,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
     private void UpdateText(bool fire)

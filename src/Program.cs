@@ -149,7 +149,7 @@ static class AppIcon
             g.DrawLine(pen, 16, 20, 16, 28);
             g.DrawLine(pen, 4, 16, 12, 16);
             g.DrawLine(pen, 20, 16, 28, 16);
-            using var brush = new SolidBrush(Color.FromArgb(90, 170, 255));
+            using var brush = new SolidBrush(Color.White);
             g.FillRectangle(brush, 14, 14, 4, 4);
         }
         return Icon.FromHandle(bmp.GetHicon());
