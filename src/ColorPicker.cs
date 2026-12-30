@@ -196,7 +196,7 @@ sealed class ColorHueBar : Control
 }
 
 // HS color picker in the HudSight style: SV square, hue bar, current/original swatches, RGBA/HSV fields and text input (#RRGGBB or "235 67 129").
-sealed class ColorPickerForm : Form
+sealed class ColorPickerForm : BorderlessForm
 {
     private readonly Color _original;
     private float _h, _s, _v;
@@ -220,9 +220,7 @@ sealed class ColorPickerForm : Form
     private ColorPickerForm(Color initial)
     {
         Text = Loc.T("Выбор цвета", "Color picker");
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
+        Resizable = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(416, 434);
@@ -289,6 +287,7 @@ sealed class ColorPickerForm : Form
         CancelButton = cancel;
 
         Theme.Apply(this);
+        WindowChrome.Attach(this, Text, false, false, true);
         SyncFields();
     }
 

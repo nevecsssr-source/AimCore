@@ -151,12 +151,12 @@ sealed class ShapeButton : Control
     }
 }
 
-sealed class EditorForm : Form
+sealed class EditorForm : BorderlessForm
 {
     private string _initialPath;
     private PixelCanvas _canvas;
     private TextBox _nameBox;
-    private ComboBox _sizeCombo;
+    private AimCombo _sizeCombo;
     private NumBox _size, _scale, _offsetX, _offsetY;
     private NumBox _fillOpacity, _fillBlur, _outlineOpacity, _outlineThickness, _outlineBlur;
     private Button _color1;
@@ -197,8 +197,8 @@ sealed class EditorForm : Form
         _initialPath = path;
         Text = path == null ? Loc.T("AimCore — редактор", "AimCore — editor") : Loc.T("AimCore — редактор: ", "AimCore — editor: ") + Path.GetFileName(path);
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(1040, 740);
-        MinimumSize = new Size(820, 580);
+        ClientSize = new Size(1060, 760);
+        MinimumSize = new Size(920, 640);
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 9f);
@@ -246,11 +246,20 @@ sealed class EditorForm : Form
         _zoomLabel = new Label { Text = Loc.T("Масштаб: 10x", "Zoom: 10x"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(8, 9, 8, 0) };
         top.Controls.Add(_zoomLabel);
 
-        _sizeCombo = new ComboBox { Width = 74, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(10, 7, 4, 0) };
+        var canvasBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, Height = 46, BackColor = Theme.TopBar,
+            Padding = new Padding(14, 9, 14, 9), WrapContents = false
+        };
+        canvasBar.Controls.Add(new Label { Text = Loc.T("Холст:", "Canvas:"), AutoSize = true, ForeColor = Theme.Dim, Margin = new Padding(0, 7, 8, 0) });
+        _sizeCombo = new AimCombo { Width = 76, Height = 28, Margin = new Padding(0, 0, 8, 0) };
         _sizeCombo.Items.AddRange(new object[] { "32", "64", "128", "256" });
         _sizeCombo.SelectedIndex = 1;
-        top.Controls.Add(_sizeCombo);
-        AddButton(top, Loc.T("Новый холст", "New canvas"), NewCanvas);
+        canvasBar.Controls.Add(_sizeCombo);
+        AddButton(canvasBar, Loc.T("Применить размер", "Resize"), ResizeCanvas);
+        AddButton(canvasBar, Loc.T("По центру", "Center"), CenterCanvas);
+        AddButton(canvasBar, Loc.T("Вставить PNG", "Insert PNG"), InsertImage);
+        AddButton(canvasBar, Loc.T("Очистить", "Clear"), NewCanvas);
 
         var canvasPanel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(16) };
         _canvas.Location = new Point(16, 16);
@@ -276,9 +285,12 @@ sealed class EditorForm : Form
         Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.Border });
         Controls.Add(gen);
         Controls.Add(bottom);
+        Controls.Add(canvasBar);
         Controls.Add(top);
 
         Theme.Apply(this);
+        WindowChrome.Attach(this, Text, true, true, true);
+        Theme.ApplyModernScroll(this);
         UpdateUndoButtons();
     }
 
@@ -509,6 +521,80 @@ sealed class EditorForm : Form
         _dirty = true;
     }
 
+    private void ResizeCanvas()
+    {
+        int size = int.Parse((string)_sizeCombo.SelectedItem);
+        if (_canvas.Canvas != null && _canvas.Canvas.Width == size && _canvas.Canvas.Height == size) return;
+        PushUndo();
+        var next = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(next))
+        {
+            g.Clear(Color.Transparent);
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            if (_canvas.Canvas != null)
+                g.DrawImage(_canvas.Canvas, new Rectangle((size - _canvas.Canvas.Width) / 2, (size - _canvas.Canvas.Height) / 2, _canvas.Canvas.Width, _canvas.Canvas.Height));
+        }
+        _canvas.SetBitmap(next);
+        _genBusy = true;
+        int max = Math.Max(1, size / 2 - 1);
+        _size.Maximum = max;
+        _size.Value = Math.Clamp((int)_size.Value, 1, max);
+        _genBusy = false;
+        _dirty = true;
+    }
+
+    private void CenterCanvas()
+    {
+        if (_canvas.Canvas == null) return;
+        var centered = LibraryTools.CenterCrop(_canvas.Canvas);
+        if (centered == null)
+        {
+            MessageBox.Show(this, Loc.T("На холсте нет видимых пикселей.", "The canvas has no visible pixels."), "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        PushUndo();
+        _canvas.SetBitmap(centered);
+        FitSizeToCanvas(centered.Width);
+        _dirty = true;
+    }
+
+    private void InsertImage()
+    {
+        using var ofd = new OpenFileDialog { Filter = Loc.T("PNG изображение|*.png", "PNG image|*.png") };
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+        Bitmap img;
+        try
+        {
+            using var tmp = new Bitmap(ofd.FileName);
+            img = new Bitmap(tmp);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.T("Не удалось открыть изображение: ", "Could not open the image: ") + ex.Message, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        using (img)
+        {
+            int cur = _canvas.Canvas?.Width ?? 64;
+            int side = Math.Max(cur, Math.Max(img.Width, img.Height));
+            PushUndo();
+            var next = new Bitmap(side, side, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(next))
+            {
+                g.Clear(Color.Transparent);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                if (_canvas.Canvas != null)
+                    g.DrawImage(_canvas.Canvas, new Rectangle((side - _canvas.Canvas.Width) / 2, (side - _canvas.Canvas.Height) / 2, _canvas.Canvas.Width, _canvas.Canvas.Height));
+                g.DrawImage(img, new Rectangle((side - img.Width) / 2, (side - img.Height) / 2, img.Width, img.Height));
+            }
+            _canvas.SetBitmap(next);
+            FitSizeToCanvas(side);
+            _dirty = true;
+        }
+    }
+
     private void PushUndo()
     {
         if (_canvas.Canvas == null) return;
@@ -601,18 +687,17 @@ sealed class EditorForm : Form
     }
 }
 
-sealed class InputDialog : Form
+sealed class InputDialog : BorderlessForm
 {
     private TextBox _box;
 
     private InputDialog(string title, string label, string initial)
     {
         Text = title;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Resizable = false;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(360, 140);
-        MaximizeBox = false;
-        MinimizeBox = false;
+        ShowInTaskbar = false;
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 9f);
@@ -630,6 +715,7 @@ sealed class InputDialog : Form
         AcceptButton = ok;
         CancelButton = cancel;
         Theme.Apply(this);
+        WindowChrome.Attach(this, title, false, false, true);
         _box.SelectAll();
     }
 

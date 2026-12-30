@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace AimCore;
 
@@ -66,7 +67,7 @@ sealed class PreviewBox : Control
     }
 }
 
-sealed class MainForm : Form
+sealed class MainForm : BorderlessForm
 {
     private static readonly Color Bg = Theme.Bg;
     private static readonly Color PanelBg = Theme.Surface;
@@ -74,18 +75,20 @@ sealed class MainForm : Form
     private static readonly Color Dim = Theme.Dim;
 
     private readonly OverlayController _overlay;
-    private ListView _list;
-    private ImageList _thumbs;
+    private SightList _sightList;
+    private Dictionary<string, Bitmap> _thumbs = new();
     private CheckBox _favOnly;
+    private TextBox _sightSearch;
+    private AimCombo _sightSort;
     private PreviewBox _preview;
     private Label _title;
     private NumBox _scale, _offX, _offY, _leanAngle;
     private CheckBox _tint, _lean, _glow;
     private Button _tintBtn;
-    private ComboBox _glowColorMode;
+    private AimCombo _glowColorMode;
     private FlatButton _glowColorBtn;
     private NumBox _glowLength, _glowSaturation, _glowBrightness, _glowOpacity;
-    private ComboBox _visMode, _displayCombo;
+    private AimCombo _visMode, _displayCombo;
     private HotkeyBox _visKeys, _leanLeft, _leanRight, _switchKeys;
     private ListBox _procList;
     private ComboBox _procCombo;
@@ -95,17 +98,34 @@ sealed class MainForm : Form
     private Button _favBtn;
     private Control[] _pages;
     private Button[] _navButtons;
+    private TitleBar _titleBar;
+    private bool _startMaximized;
+    private Panel _host;
+    private int _currentPage = -1;
+    private bool _shownOnce;
+    private Control _animPage;
+    private DateTime _pageAnimStart;
+    private readonly System.Windows.Forms.Timer _pageTimer = new() { Interval = 12 };
+    private const int PageSlidePx = 28;
+    private const double PageAnimMs = 180;
 
     private List<SightInfo> _sights = new();
     private SightInfo _current;
     private bool _loading;
     private bool _refreshing;
 
+    private ListBox _profileList;
+    private ComboBox _profileProcCombo;
+    private AimCombo _profileSightCombo;
+    private Label _updStatus;
+    private FlatButton _updBtn, _updDownload;
+    private string _updUrl = "";
+
     private WorkshopList _wsList;
     private readonly Dictionary<string, Bitmap> _wsImages = new();
     private HashSet<string> _wsLibrary = new();
     private TextBox _wsSearch;
-    private ComboBox _wsSort;
+    private AimCombo _wsSort;
     private FlatButton _wsPrev, _wsNext, _wsGo, _wsDownload, _wsOpen, _wsImportSteam;
     private TextBox _wsPageBox;
     private Label _wsPage, _wsInfo, _wsStatus;
@@ -128,34 +148,40 @@ sealed class MainForm : Form
     private CancellationTokenSource _wsPreviewCts;
 
     public event EventHandler LanguageChanged;
+    public string CurrentSightFile => _current == null ? null : Path.GetFileName(_current.PngPath);
 
     public MainForm(OverlayController overlay, int startPage = 0)
     {
         _overlay = overlay;
         Text = "AimCore";
-        ClientSize = new Size(1000, 680);
-        MinimumSize = new Size(920, 580);
+        ClientSize = new Size(1000, 700);
+        MinimumSize = new Size(920, 600);
         BackColor = Bg;
         ForeColor = TextCol;
         Font = new Font("Segoe UI", 9f);
         Icon = AppIcon.Create();
 
         _pages = new Control[] { BuildSightTab(), BuildWorkshopTab(), BuildOptionsTab(), BuildInfoTab() };
-        var host = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
+        _host = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
         foreach (var p in _pages)
         {
             p.Dock = DockStyle.Fill;
             p.Visible = false;
-            host.Controls.Add(p);
+            _host.Controls.Add(p);
         }
-        Controls.Add(host);
+        Controls.Add(_host);
         Controls.Add(BuildSidebar());
+        _pageTimer.Tick += (_, _) => TickPageAnim();
         ShowPage(startPage);
 
         RefreshSights(AppConfig.SightName);
         _switchKeys.Value = AppConfig.SwitchKeys;
         _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
         Theme.Apply(this);
+        _titleBar = WindowChrome.Attach(this, "v" + AppInfo.Version, true, true, true, pill: true);
+        Theme.ApplyModernScroll(this);
+        RestoreWindowState();
+        EnableImageDrop(this);
     }
 
     private FlowLayoutPanel BuildSightActions()
@@ -166,11 +192,13 @@ sealed class MainForm : Form
             WrapContents = true, BackColor = Bg, Padding = new Padding(0, 4, 0, 6)
         };
         AddToolBtn(actions, Loc.T("Создать", "Create"), true, () => RunEditor(null));
+        AddToolBtn(actions, Loc.T("Вставить", "Paste"), false, ImportClipboard);
         AddToolBtn(actions, Loc.T("Импорт", "Import"), false, ImportSight);
         AddToolBtn(actions, Loc.T("Изменить", "Edit"), false, () => { if (_current != null) RunEditor(_current.PngPath); });
         AddToolBtn(actions, Loc.T("Удалить", "Delete"), false, DeleteSight);
         AddToolBtn(actions, Loc.T("Переименовать", "Rename"), false, RenameSight);
         _favBtn = AddToolBtn(actions, Loc.T("В избранное", "Add to favorites"), false, ToggleFavorite);
+        AddToolBtn(actions, Loc.T("По центру", "Center"), false, AutoCenterSight);
         AddToolBtn(actions, Loc.T("Стандартные", "Defaults"), false, () => { SightStore.EnsureDefaults(); RefreshSights(_current?.PngPath); });
         return actions;
     }
@@ -255,6 +283,8 @@ sealed class MainForm : Form
 
     private void ShowPage(int index)
     {
+        int prev = _currentPage;
+        _currentPage = index;
         for (int i = 0; i < _pages.Length; i++) _pages[i].Visible = i == index;
         if (index == 0) ApplySightSplit();
         for (int i = 0; i < _navButtons.Length; i++)
@@ -276,13 +306,100 @@ sealed class MainForm : Form
             CancelWorkshopPreview(true);
             SyncWorkshopActions();
         }
+        if (_shownOnce && prev >= 0 && prev != index) StartPageAnim(_pages[index]);
+    }
+
+    private void StartPageAnim(Control page)
+    {
+        FinishPageAnim();
+        if (page == null || _host == null || !_host.IsHandleCreated) return;
+        _animPage = page;
+        _pageAnimStart = DateTime.UtcNow;
+        page.Dock = DockStyle.None;
+        page.Bounds = new Rectangle(PageSlidePx, 0, _host.ClientSize.Width, _host.ClientSize.Height);
+        page.BringToFront();
+        _pageTimer.Start();
+    }
+
+    private void TickPageAnim()
+    {
+        if (_animPage == null || _host == null || _host.IsDisposed)
+        {
+            _pageTimer.Stop();
+            _animPage = null;
+            return;
+        }
+        double t = Math.Min(1, (DateTime.UtcNow - _pageAnimStart).TotalMilliseconds / PageAnimMs);
+        int offset = (int)Math.Round(PageSlidePx * (1 - Theme.EaseOut((float)t)));
+        var b = _host.ClientRectangle;
+        b.X += offset;
+        _animPage.Bounds = b;
+        if (t >= 1) FinishPageAnim();
+    }
+
+    private void FinishPageAnim()
+    {
+        _pageTimer.Stop();
+        if (_animPage != null)
+        {
+            _animPage.Dock = DockStyle.Fill;
+            _animPage = null;
+        }
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (_startMaximized)
+        {
+            UpdateMaximizedBounds();
+            WindowState = FormWindowState.Maximized;
+        }
+        _shownOnce = true;
         _splitReady = true;
         ApplySightSplit();
+    }
+
+    private void RestoreWindowState()
+    {
+        if (AppConfig.WindowW >= 900 && AppConfig.WindowH >= 600 && AppConfig.WindowX != int.MinValue)
+        {
+            var b = new Rectangle(AppConfig.WindowX, AppConfig.WindowY, AppConfig.WindowW, AppConfig.WindowH);
+            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(b)))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = b;
+            }
+        }
+        _startMaximized = AppConfig.WindowMaximized;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        AppConfig.WindowX = b.X;
+        AppConfig.WindowY = b.Y;
+        AppConfig.WindowW = b.Width;
+        AppConfig.WindowH = b.Height;
+        AppConfig.WindowMaximized = WindowState == FormWindowState.Maximized;
+        AppConfig.Save();
+        base.OnFormClosing(e);
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.V))
+        {
+            var focused = Control.FromHandle(GetFocus());
+            if (!(focused is TextBoxBase) && !(focused is ComboBox))
+            {
+                ImportClipboard();
+                return true;
+            }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     // Правая панель настроек держит сохранённую долю ширины; сплиттер остаётся перетаскиваемым.
@@ -318,12 +435,33 @@ sealed class MainForm : Form
 
     public void SelectNextSight()
     {
-        if (_list == null || _list.Items.Count == 0) return;
-        int idx = _list.SelectedIndices.Count > 0 ? _list.SelectedIndices[0] : -1;
-        int next = (idx + 1) % _list.Items.Count;
-        _list.Items[next].Selected = true;
-        _list.Items[next].Focused = true;
-        _list.EnsureVisible(next);
+        if (_sightList == null || _sightList.Count == 0) return;
+        int next = (_sightList.SelectedIndex + 1) % _sightList.Count;
+        _sightList.SelectedIndex = next;
+        _sightList.EnsureVisible(next);
+    }
+
+    public void SelectSight(string path)
+    {
+        if (!string.IsNullOrEmpty(path)) RefreshSights(path);
+    }
+
+    // Called from the overlay timer when the foreground process matches a game profile.
+    public void ApplyProfileSight(string sightFile)
+    {
+        if (string.IsNullOrEmpty(sightFile)) return;
+        if (_pages != null && _pages.Length > 1 && _pages[1].Visible) return;
+        if (_current != null && string.Equals(Path.GetFileName(_current.PngPath), sightFile, StringComparison.OrdinalIgnoreCase)) return;
+        var match = SightStore.LoadAll().FirstOrDefault(s => string.Equals(Path.GetFileName(s.PngPath), sightFile, StringComparison.OrdinalIgnoreCase));
+        if (match == null) return;
+        bool visible = _sightList.Items.Any(i => string.Equals(i.PngPath, match.PngPath, StringComparison.OrdinalIgnoreCase));
+        if (!visible)
+        {
+            _favOnly.Checked = false;
+            _sightSearch.Text = "";
+            _sightSort.SelectedIndex = 0;
+        }
+        RefreshSights(match.PngPath);
     }
 
     private Panel BuildSightTab()
@@ -350,32 +488,49 @@ sealed class MainForm : Form
         split.Panel2.BackColor = Bg;
 
         var left = new Panel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(0, 0, 6, 0) };
-        _thumbs = new ImageList { ImageSize = new Size(64, 64), ColorDepth = ColorDepth.Depth32Bit };
-        _list = new ListView
-        {
-            Dock = DockStyle.Fill,
-            View = View.LargeIcon,
-            MultiSelect = false,
-            HideSelection = false,
-            OwnerDraw = true,
-            BackColor = Bg,
-            ForeColor = TextCol,
-            BorderStyle = BorderStyle.None,
-            LargeImageList = _thumbs
-        };
-        _list.DrawItem += DrawSightItem;
-        _list.SelectedIndexChanged += (_, _) => OnSightSelected();
+        _sightList = new SightList { Dock = DockStyle.Fill };
+        _sightList.SelectedIndexChanged += (_, _) => OnSightSelected();
         _favOnly = new FlatCheck
         {
             Text = Loc.T("Только избранные", "Favorites only"),
             Dock = DockStyle.Top,
-            Height = 30,
+            Height = 28,
             AutoSize = false
         };
         _favOnly.CheckedChanged += (_, _) => RefreshSights(_current?.PngPath);
 
-        left.Controls.Add(_list);
+        var filterRow = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Bg };
+        var searchShell = new InputShell { Location = new Point(0, 4), Size = new Size(180, 34), Pill = true };
+        _sightSearch = new TextBox
+        {
+            Location = new Point(14, 8), Width = 152, BorderStyle = BorderStyle.None,
+            AccessibleName = "sight-search",
+            PlaceholderText = Loc.T("Поиск по прицелам…", "Search crosshairs…")
+        };
+        searchShell.Click += (_, _) => _sightSearch.Focus();
+        searchShell.Controls.Add(_sightSearch);
+        _sightSort = new AimCombo { Location = new Point(188, 7), Size = new Size(120, 28) };
+        _sightSort.Items.AddRange(new object[] { Loc.T("А–Я", "A–Z"), Loc.T("Я–А", "Z–A"), Loc.T("Избранные", "Favorites") });
+        _sightSort.SelectedIndex = 0;
+        filterRow.Controls.Add(searchShell);
+        filterRow.Controls.Add(_sightSort);
+        void layoutFilter()
+        {
+            int w = filterRow.ClientSize.Width;
+            int sortW = Math.Min(128, Math.Max(80, w / 3));
+            _sightSort.SetBounds(Math.Max(0, w - sortW), 7, sortW, 28);
+            int searchW = Math.Max(60, w - sortW - 8);
+            searchShell.SetBounds(0, 4, searchW, 34);
+            _sightSearch.Width = Math.Max(20, searchW - 28);
+        }
+        filterRow.Resize += (_, _) => layoutFilter();
+        layoutFilter();
+        _sightSearch.TextChanged += (_, _) => RefreshSights(_current?.PngPath);
+        _sightSort.SelectedIndexChanged += (_, _) => RefreshSights(_current?.PngPath);
+
+        left.Controls.Add(_sightList);
         left.Controls.Add(_favOnly);
+        left.Controls.Add(filterRow);
         left.Controls.Add(BuildSightActions());
 
         var right = new Panel { Dock = DockStyle.Fill, BackColor = Bg, AutoScroll = true, Padding = new Padding(10, 0, 0, 0) };
@@ -402,7 +557,7 @@ sealed class MainForm : Form
         tintRow.Controls.Add(_tintBtn);
 
         _glow = new FlatCheck { Text = Loc.T("Включить", "Enable"), AutoSize = true, ForeColor = TextCol };
-        _glowColorMode = new ComboBox { Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
+        _glowColorMode = new AimCombo { Width = 150 };
         _glowColorMode.Items.AddRange(new object[] { Loc.T("Цвет прицела", "Crosshair color"), Loc.T("Свой цвет", "Custom color") });
         _glowColorMode.SelectedIndex = 0;
         _glowColorBtn = new FlatButton { Width = 34, Height = 24, Radius = 7, BackColor = Color.White, Tag = Color.White };
@@ -416,7 +571,7 @@ sealed class MainForm : Form
         _glowOpacity = Num(0, 100, 85, 5);
 
         _visKeys = new HotkeyBox { Width = 190 };
-        _visMode = new ComboBox { Width = 190, DropDownStyle = ComboBoxStyle.DropDownList };
+        _visMode = new AimCombo { Width = 190 };
         _visMode.Items.AddRange(new object[] { Loc.T("По нажатию", "Toggle"), Loc.T("Удержание", "Hold"), Loc.T("Инверсия удержания", "Inverse hold") });
         _visMode.SelectedIndex = 0;
 
@@ -603,38 +758,11 @@ sealed class MainForm : Form
         _loading = false;
     }
 
-    // Owner-drawn so the selected tile gets the blue highlight without the dotted focus rectangle.
-    private void DrawSightItem(object sender, DrawListViewItemEventArgs e)
-    {
-        var g = e.Graphics;
-        var b = e.Bounds;
-        using (var back = new SolidBrush(Bg)) g.FillRectangle(back, b);
-        if (e.Item.Selected)
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var card = new Rectangle(b.X + 3, b.Y + 3, b.Width - 7, b.Height - 7);
-            using var path = Theme.RoundRect(card, 14);
-            using var fill = new SolidBrush(Color.FromArgb(22, 255, 255, 255));
-            g.FillPath(fill, path);
-            using var border = new Pen(Color.FromArgb(150, 255, 255, 255), 1f);
-            g.DrawPath(border, path);
-            g.SmoothingMode = SmoothingMode.None;
-        }
-        Image img = null;
-        string key = e.Item.ImageKey;
-        if (!string.IsNullOrEmpty(key) && _thumbs.Images.ContainsKey(key)) img = _thumbs.Images[key];
-        else if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _thumbs.Images.Count) img = _thumbs.Images[e.Item.ImageIndex];
-        if (img != null)
-            g.DrawImage(img, b.X + (b.Width - img.Width) / 2, b.Y + 2, img.Width, img.Height);
-        var textRect = new Rectangle(b.X + 4, b.Y + 66, b.Width - 8, Math.Max(14, b.Height - 70));
-        TextRenderer.DrawText(g, e.Item.Text, _list.Font, textRect, e.Item.Selected ? TextCol : Dim,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-    }
-
     private void OnSightSelected()
     {
-        if (_refreshing || _list.SelectedItems.Count == 0) return;
-        var s = (SightInfo)_list.SelectedItems[0].Tag;
+        if (_refreshing) return;
+        var s = _sightList?.SelectedItem;
+        if (s == null) return;
         _current = s;
         AppConfig.SightName = s.Name + ".png";
         AppConfig.Save();
@@ -650,69 +778,132 @@ sealed class MainForm : Form
         _refreshing = true;
         string wanted = select ?? _current?.PngPath ?? AppConfig.SightName;
         _sights = SightStore.LoadAll();
-
-        var oldThumbs = _thumbs;
-        _thumbs = new ImageList { ImageSize = new Size(64, 64), ColorDepth = ColorDepth.Depth32Bit };
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var s in _sights)
+        string query = _sightSearch?.Text?.Trim() ?? "";
+        bool favOnly = _favOnly?.Checked ?? false;
+        int sort = _sightSort?.SelectedIndex ?? 0;
+        IEnumerable<SightInfo> q = _sights;
+        if (favOnly) q = q.Where(s => s.Settings.Favorite);
+        if (query.Length > 0) q = q.Where(s => s.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+        q = sort switch
         {
-            if (_favOnly.Checked && !s.Settings.Favorite) continue;
+            1 => q.OrderByDescending(s => s.Name, StringComparer.OrdinalIgnoreCase),
+            2 => q.OrderByDescending(s => s.Settings.Favorite).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase),
+            _ => q.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+        };
+        var visible = q.ToList();
+        var newThumbs = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in visible)
+        {
             try
             {
                 using var src = new Bitmap(s.PngPath);
-                _thumbs.Images.Add(s.PngPath, new Bitmap(src, 64, 64));
+                newThumbs[s.PngPath] = new Bitmap(src, 64, 64);
             }
             catch
             {
-                continue;
+                // Broken PNG: keep the item visible with an empty tile.
             }
-            var item = new ListViewItem(s.Settings.Favorite ? "★ " + s.Name : s.Name)
-            {
-                ImageKey = s.PngPath,
-                Tag = s,
-                ToolTipText = s.Name
-            };
-            _list.Items.Add(item);
         }
-        _list.LargeImageList = _thumbs;
-        _list.EndUpdate();
-        oldThumbs?.Dispose();
+        var oldThumbs = _thumbs;
+        _thumbs = newThumbs;
+        _sightList.Images = newThumbs;
+        string empty = _sights.Count == 0
+            ? Loc.T("Библиотека пуста.\nНажмите «Создать», «Вставить» или перетащите PNG сюда.", "Library is empty.\nClick \"Create\", \"Paste\" or drop a PNG here.")
+            : Loc.T("Ничего не найдено.", "Nothing found.");
+        _sightList.SetItems(visible, empty);
+        if (oldThumbs != null)
+            foreach (var b in oldThumbs.Values) b.Dispose();
 
-        ListViewItem target = _list.Items.Cast<ListViewItem>()
-            .FirstOrDefault(i => string.Equals(((SightInfo)i.Tag).PngPath, wanted, StringComparison.OrdinalIgnoreCase)
-                                 || string.Equals(((SightInfo)i.Tag).Name + ".png", wanted, StringComparison.OrdinalIgnoreCase))
-            ?? _list.Items.Cast<ListViewItem>().FirstOrDefault();
-
+        int idx = visible.FindIndex(s => string.Equals(s.PngPath, wanted, StringComparison.OrdinalIgnoreCase)
+                                         || string.Equals(s.Name + ".png", wanted, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0 && visible.Count > 0) idx = 0;
+        if (idx >= 0) _sightList.SelectedIndex = idx;
         _refreshing = false;
-        if (target != null)
+        if (idx >= 0)
         {
-            target.Selected = true;
-            target.Focused = true;
-            _list.EnsureVisible(target.Index);
+            _sightList.EnsureVisible(idx);
             OnSightSelected();
         }
         else
         {
             _current = null;
-            _title.Text = Loc.T("Нет прицелов", "No crosshairs");
+            _title.Text = _sights.Count == 0 ? Loc.T("Нет прицелов", "No crosshairs") : Loc.T("Ничего не найдено", "Nothing found");
             _preview.SetSight(null, null);
         }
+        FillProfileSights();
     }
 
     private void ImportSight()
     {
-        using var ofd = new OpenFileDialog { Filter = Loc.T("PNG изображение|*.png", "PNG image|*.png") };
+        using var ofd = new OpenFileDialog { Filter = Loc.T("PNG изображение|*.png", "PNG image|*.png"), Multiselect = true };
         if (ofd.ShowDialog(this) != DialogResult.OK) return;
-        Directory.CreateDirectory(SightStore.CrosshairDir);
-        string name = Path.GetFileNameWithoutExtension(ofd.FileName);
-        string target = Path.Combine(SightStore.CrosshairDir, name + ".png");
-        int n = 2;
-        while (File.Exists(target))
-            target = Path.Combine(SightStore.CrosshairDir, name + "-" + n++ + ".png");
-        File.Copy(ofd.FileName, target);
-        SightStore.EnsureSettings(target);
-        RefreshSights(target);
+        ImportFiles(ofd.FileNames);
+    }
+
+    private void ImportClipboard()
+    {
+        try
+        {
+            if (!Clipboard.ContainsImage())
+            {
+                MessageBox.Show(this, Loc.T("В буфере обмена нет изображения.", "There is no image in the clipboard."), "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using var img = Clipboard.GetImage();
+            if (img == null) return;
+            string path = LibraryTools.ImportBitmap(new Bitmap(img), "clipboard-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            RefreshSights(path);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.T("Не удалось вставить изображение: ", "Could not paste the image: ") + ex.Message, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportFiles(IEnumerable<string> paths)
+    {
+        string last = null;
+        foreach (var p in paths)
+        {
+            if (!string.Equals(Path.GetExtension(p), ".png", StringComparison.OrdinalIgnoreCase) || !File.Exists(p)) continue;
+            try { last = LibraryTools.ImportFile(p); } catch { }
+        }
+        if (last != null) RefreshSights(last);
+    }
+
+    private void EnableImageDrop(Control root)
+    {
+        if (root is TextBoxBase) return;
+        if (!(root is ComboBox)) root.AllowDrop = true;
+        root.DragEnter += (_, e) =>
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files
+                && files.Any(f => string.Equals(Path.GetExtension(f), ".png", StringComparison.OrdinalIgnoreCase)))
+                e.Effect = DragDropEffects.Copy;
+        };
+        root.DragDrop += (_, e) =>
+        {
+            if (e.Data != null && e.Data.GetData(DataFormats.FileDrop) is string[] files) ImportFiles(files);
+        };
+        foreach (Control c in root.Controls) EnableImageDrop(c);
+    }
+
+    private void AutoCenterSight()
+    {
+        if (_current == null) return;
+        if (MessageBox.Show(this, Loc.T("Выровнять «" + _current.Name + "» по центру?\nПрозрачные поля будут обрезаны, смещение сброшено.", "Center \"" + _current.Name + "\"?\nTransparent margins will be trimmed and offset reset."), "AimCore",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        string path = _current.PngPath;
+        try
+        {
+            if (!LibraryTools.AutoCenter(path, _current.Settings))
+                MessageBox.Show(this, Loc.T("На изображении нет видимых пикселей.", "The image has no visible pixels."), "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.T("Не удалось выровнять: ", "Could not center: ") + ex.Message, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        RefreshSights(path);
     }
 
     private void DeleteSight()
@@ -720,6 +911,7 @@ sealed class MainForm : Form
         if (_current == null) return;
         if (MessageBox.Show(this, Loc.T("Удалить прицел \"" + _current.Name + "\"?", "Delete crosshair \"" + _current.Name + "\"?"), "AimCore",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        string deletedFile = Path.GetFileName(_current.PngPath);
         try
         {
             File.Delete(_current.PngPath);
@@ -731,6 +923,7 @@ sealed class MainForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
+        if (AppConfig.Profiles.RemoveAll(p => string.Equals(p.SightFile, deletedFile, StringComparison.OrdinalIgnoreCase)) > 0) AppConfig.Save();
         _current = null;
         RefreshSights(null);
     }
@@ -751,6 +944,7 @@ sealed class MainForm : Form
             MessageBox.Show(this, Loc.T("Такое имя уже занято.", "That name is already taken."), "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
+        string oldFile = Path.GetFileName(_current.PngPath);
         try
         {
             File.Move(_current.PngPath, target);
@@ -764,7 +958,10 @@ sealed class MainForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
-        AppConfig.SightName = name + ".png";
+        string newFile = Path.GetFileName(target);
+        foreach (var p in AppConfig.Profiles)
+            if (string.Equals(p.SightFile, oldFile, StringComparison.OrdinalIgnoreCase)) p.SightFile = newFile;
+        AppConfig.SightName = newFile;
         AppConfig.Save();
         RefreshSights(target);
     }
@@ -815,7 +1012,7 @@ sealed class MainForm : Form
         };
         var find = new FlatButton { Text = Loc.T("Найти", "Search"), Location = new Point(266, 6), Size = new Size(80, 34), Tag = "accent", Pill = true };
         find.Click += (_, _) => LoadWorkshopPage(1);
-        _wsSort = new ComboBox { Location = new Point(354, 11), Width = 180, DropDownStyle = ComboBoxStyle.DropDownList };
+        _wsSort = new AimCombo { Location = new Point(354, 10), Width = 180, Height = 28 };
         _wsSort.Items.AddRange(new object[] { Loc.T("Популярные за неделю", "Popular this week"), Loc.T("Лучшие за всё время", "Top of all time"), Loc.T("Новые", "Newest") });
         _wsSort.SelectedIndex = 0;
         _wsSort.SelectedIndexChanged += (_, _) => { if (_wsLoaded) LoadWorkshopPage(1); };
@@ -917,6 +1114,7 @@ sealed class MainForm : Form
         _wsLoaded = true;
         string search = _wsSearch.Text.Trim();
         string sort = _wsSort.SelectedIndex == 1 ? "toprated" : _wsSort.SelectedIndex == 2 ? "mostrecent" : "trend";
+        _wsList.SetLoading(true);
         SetWorkshopStatus(Loc.T("Загрузка каталога…", "Loading catalog…"), false);
         _wsSearch.Enabled = false;
         _wsSort.Enabled = false;
@@ -940,6 +1138,7 @@ sealed class MainForm : Form
         catch (Exception ex)
         {
             if (IsDisposed || version != _wsVersion) return;
+            _wsList.SetLoading(false);
             SetWorkshopStatus(Loc.T("Не удалось загрузить: ", "Failed to load: ") + ex.Message, true);
             if (_wsData == null) _wsInfo.Text = Loc.T("Каталог недоступен. Проверьте подключение к интернету и нажмите «Найти».", "Catalog is unavailable. Check your internet connection and click \"Search\".");
         }
@@ -1287,7 +1486,7 @@ sealed class MainForm : Form
         var langGroup = Group(Loc.T("Язык", "Language"), 560);
         langGroup.Height = 78;
         langGroup.Controls.Add(new Label { Text = Loc.T("Язык интерфейса:", "Interface language:"), AutoSize = true, ForeColor = Dim, Location = new Point(16, 40) });
-        var langCombo = new ComboBox { Width = 210, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(186, 36) };
+        var langCombo = new AimCombo { Width = 210, Location = new Point(186, 36) };
         langCombo.Items.AddRange(new object[] { "Русский", "English" });
         langCombo.SelectedIndex = Loc.IsEnglish ? 1 : 0;
         langCombo.SelectedIndexChanged += (_, _) =>
@@ -1332,7 +1531,7 @@ sealed class MainForm : Form
         var screenGroup = Group(Loc.T("Экран", "Display"), 560);
         screenGroup.Height = 78;
         screenGroup.Controls.Add(new Label { Text = Loc.T("Монитор для оверлея:", "Overlay monitor:"), AutoSize = true, ForeColor = Dim, Location = new Point(16, 40) });
-        _displayCombo = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(186, 36) };
+        _displayCombo = new AimCombo { Width = 230, Location = new Point(186, 36) };
         for (int i = 0; i < Screen.AllScreens.Length; i++)
         {
             var b = Screen.AllScreens[i].Bounds;
@@ -1360,6 +1559,31 @@ sealed class MainForm : Form
         switchGroup.Controls.Add(_switchKeys);
         switchGroup.Height = 100;
 
+        var profilesGroup = Group(Loc.T("Профили игр", "Game profiles"), 560);
+        profilesGroup.Controls.Add(new Label
+        {
+            Text = Loc.T("Прицел и его настройки включаются автоматически, когда активна игра (по процессу).", "Crosshair and its settings switch automatically when the game process is active."),
+            AutoSize = true, ForeColor = Dim, Location = new Point(16, 36)
+        });
+        _profileProcCombo = new ComboBox { Location = new Point(16, 62), Width = 180, DropDownStyle = ComboBoxStyle.DropDown, AccessibleName = "profile-process" };
+        _profileSightCombo = new AimCombo { Location = new Point(204, 63), Width = 196, Height = 28 };
+        var addProfileBtn = new FlatButton { Text = Loc.T("Добавить", "Add"), Location = new Point(410, 62), Width = 134, Height = 28, Radius = 9 };
+        addProfileBtn.Click += (_, _) => AddProfile();
+        var profileShell = new InputShell { Location = new Point(16, 98), Size = new Size(528, 112), Fill = Theme.Control, Radius = 12, Padding = new Padding(6) };
+        _profileList = new ListBox { Dock = DockStyle.Fill, BackColor = Theme.Control, ForeColor = TextCol, BorderStyle = BorderStyle.None };
+        profileShell.Controls.Add(_profileList);
+        var removeProfileBtn = new FlatButton { Text = Loc.T("Удалить", "Remove"), Location = new Point(16, 218), Width = 130, Height = 28, Radius = 9 };
+        removeProfileBtn.Click += (_, _) => RemoveProfile();
+        var refreshProcBtn = new FlatButton { Text = Loc.T("Обновить процессы", "Refresh processes"), Location = new Point(154, 218), Width = 170, Height = 28, Radius = 9 };
+        refreshProcBtn.Click += (_, _) => FillProfileProcs();
+        profilesGroup.Controls.Add(_profileProcCombo);
+        profilesGroup.Controls.Add(_profileSightCombo);
+        profilesGroup.Controls.Add(addProfileBtn);
+        profilesGroup.Controls.Add(profileShell);
+        profilesGroup.Controls.Add(removeProfileBtn);
+        profilesGroup.Controls.Add(refreshProcBtn);
+        profilesGroup.Height = 258;
+
         var procGroup = Group(Loc.T("Списки процессов", "Process lists"), 560);
         _rbBlack = new FlatRadio { Text = Loc.T("Чёрный список", "Blacklist"), AutoSize = true, Checked = !AppConfig.WhitelistMode, Location = new Point(16, 36), ForeColor = TextCol };
         _rbWhite = new FlatRadio { Text = Loc.T("Белый список", "Whitelist"), AutoSize = true, Checked = AppConfig.WhitelistMode, Location = new Point(176, 36), ForeColor = TextCol };
@@ -1380,21 +1604,141 @@ sealed class MainForm : Form
         procGroup.Controls.Add(_procCombo);
         procGroup.Height = 328;
 
+        var libGroup = Group(Loc.T("Библиотека", "Library"), 560);
+        libGroup.Height = 98;
+        libGroup.Controls.Add(new Label
+        {
+            Text = Loc.T("Резервная копия прицелов и настроек (ZIP), папка data\\crosshairs.", "Backup of crosshairs and settings (ZIP), data\\crosshairs folder."),
+            AutoSize = true, ForeColor = Dim, Location = new Point(16, 36)
+        });
+        AddOptBtn(libGroup, Loc.T("Экспорт ZIP", "Export ZIP"), 16, 58, ExportLibrary, 132);
+        AddOptBtn(libGroup, Loc.T("Импорт ZIP", "Import ZIP"), 156, 58, ImportLibrary, 132);
+        AddOptBtn(libGroup, Loc.T("Открыть папку", "Open folder"), 296, 58, () => LibraryTools.OpenFolder(SightStore.CrosshairDir), 150);
+
         flow.Controls.Add(launch);
         flow.Controls.Add(screenGroup);
         flow.Controls.Add(switchGroup);
+        flow.Controls.Add(profilesGroup);
         flow.Controls.Add(procGroup);
+        flow.Controls.Add(libGroup);
         page.Controls.Add(flow);
         ReloadProcList();
         FillProcCombo();
+        ReloadProfiles();
         return page;
     }
 
-    private void AddOptBtn(Control parent, string text, int x, int y, Action click)
+    private void AddOptBtn(Control parent, string text, int x, int y, Action click, int width = 84)
     {
-        var b = new FlatButton { Text = text, Location = new Point(x, y), Width = 84, Height = 28, Radius = 9 };
+        var b = new FlatButton { Text = text, Location = new Point(x, y), Width = width, Height = 28, Radius = 9 };
         b.Click += (_, _) => click();
         parent.Controls.Add(b);
+    }
+
+    private void FillProfileProcs()
+    {
+        if (_profileProcCombo == null) return;
+        string current = _profileProcCombo.Text;
+        _profileProcCombo.Items.Clear();
+        try
+        {
+            foreach (var name in System.Diagnostics.Process.GetProcesses()
+                         .Select(p => { try { return p.ProcessName + ".exe"; } catch { return null; } })
+                         .Where(n => !string.IsNullOrEmpty(n))
+                         .Distinct(StringComparer.OrdinalIgnoreCase)
+                         .OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                _profileProcCombo.Items.Add(name);
+        }
+        catch
+        {
+            // Protected processes can fail enumeration; keep the partial list.
+        }
+        _profileProcCombo.Text = current;
+    }
+
+    private void FillProfileSights()
+    {
+        if (_profileSightCombo == null) return;
+        string current = _profileSightCombo.SelectedItem as string;
+        var names = SightStore.LoadAll().Select(s => s.Name).ToList();
+        _profileSightCombo.Items.Clear();
+        _profileSightCombo.Items.AddRange(names);
+        int idx = names.FindIndex(n => string.Equals(n, current, StringComparison.OrdinalIgnoreCase));
+        _profileSightCombo.SelectedIndex = names.Count == 0 ? -1 : (idx >= 0 ? idx : 0);
+    }
+
+    private void ReloadProfiles()
+    {
+        if (_profileList == null) return;
+        FillProfileSights();
+        FillProfileProcs();
+        _profileList.BeginUpdate();
+        _profileList.Items.Clear();
+        foreach (var p in AppConfig.Profiles.OrderBy(p => p.Process, StringComparer.OrdinalIgnoreCase))
+            _profileList.Items.Add(p.Process + "  →  " + p.SightName);
+        _profileList.EndUpdate();
+    }
+
+    private void AddProfile()
+    {
+        string proc = (_profileProcCombo?.Text ?? "").Trim();
+        string sight = _profileSightCombo?.SelectedItem as string;
+        if (proc.Length == 0 || string.IsNullOrEmpty(sight)) return;
+        AppConfig.SetProfile(proc, sight + ".png");
+        AppConfig.Save();
+        ReloadProfiles();
+        _overlay.RefreshProfiles();
+    }
+
+    private void RemoveProfile()
+    {
+        if (_profileList?.SelectedItem == null) return;
+        int idx = _profileList.SelectedIndex;
+        var ordered = AppConfig.Profiles.OrderBy(p => p.Process, StringComparer.OrdinalIgnoreCase).ToList();
+        if (idx < 0 || idx >= ordered.Count) return;
+        AppConfig.Profiles.Remove(ordered[idx]);
+        AppConfig.Save();
+        ReloadProfiles();
+        _overlay.RefreshProfiles();
+    }
+
+    private void ExportLibrary()
+    {
+        using var sfd = new SaveFileDialog
+        {
+            Filter = Loc.T("ZIP архив|*.zip", "ZIP archive|*.zip"),
+            FileName = "AimCore-library-" + DateTime.Now.ToString("yyyyMMdd") + ".zip"
+        };
+        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            int n = LibraryTools.ExportLibrary(sfd.FileName);
+            MessageBox.Show(this, Loc.T("Экспортировано прицелов: ", "Exported crosshairs: ") + n, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.T("Не удалось экспортировать: ", "Export failed: ") + ex.Message, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportLibrary()
+    {
+        using var ofd = new OpenFileDialog { Filter = Loc.T("ZIP архив|*.zip", "ZIP archive|*.zip") };
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+        if (MessageBox.Show(this, Loc.T("Импорт заменит одноимённые прицелы в библиотеке. Продолжить?", "Import will overwrite same-named crosshairs in the library. Continue?"), "AimCore",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try
+        {
+            int n = LibraryTools.ImportLibrary(ofd.FileName);
+            ReloadProfiles();
+            _overlay.RefreshProfiles();
+            RefreshSights(_current?.PngPath);
+            MessageBox.Show(this, Loc.T("Импортировано прицелов: ", "Imported crosshairs: ") + n, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.T("Не удалось импортировать: ", "Import failed: ") + ex.Message, "AimCore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private static CardBox Group(string title, int width)
@@ -1462,6 +1806,17 @@ sealed class MainForm : Form
     {
         var page = new Panel { BackColor = Bg, Padding = new Padding(26, 22, 26, 22) };
         var brand = new BrandMark { Dock = DockStyle.Top, Height = 78, TitleSize = 22f, Subtitle = "CROSSHAIR OVERLAY" };
+        var updatePanel = new Panel { Dock = DockStyle.Top, Height = 66, BackColor = Bg };
+        var verLabel = new Label { Text = Loc.T("Версия ", "Version ") + AppInfo.Version, AutoSize = true, ForeColor = Dim, Location = new Point(2, 7) };
+        _updBtn = new FlatButton { Text = Loc.T("Проверить обновления", "Check for updates"), Location = new Point(120, 0), Width = 190, Height = 30, Radius = 15 };
+        _updBtn.Click += async (_, _) => await CheckUpdatesAsync();
+        _updDownload = new FlatButton { Text = Loc.T("Скачать", "Download"), Location = new Point(320, 0), Width = 110, Height = 30, Radius = 15, Tag = "accent", Visible = false };
+        _updDownload.Click += (_, _) => OpenUpdate();
+        _updStatus = new Label { Text = "", AutoSize = false, Location = new Point(2, 38), Size = new Size(700, 20), ForeColor = Dim, AutoEllipsis = true };
+        updatePanel.Controls.Add(verLabel);
+        updatePanel.Controls.Add(_updBtn);
+        updatePanel.Controls.Add(_updDownload);
+        updatePanel.Controls.Add(_updStatus);
         var text = new Label
         {
             Dock = DockStyle.Fill,
@@ -1502,8 +1857,50 @@ sealed class MainForm : Form
                     "Settings and crosshair files are stored in the data folder next to the program.")
         };
         page.Controls.Add(text);
+        page.Controls.Add(updatePanel);
         page.Controls.Add(brand);
         return page;
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (_updBtn == null) return;
+        _updBtn.Enabled = false;
+        _updStatus.ForeColor = Dim;
+        _updStatus.Text = Loc.T("Проверка обновлений…", "Checking for updates…");
+        _updDownload.Visible = false;
+        var r = await Updates.CheckAsync();
+        if (IsDisposed) return;
+        _updBtn.Enabled = true;
+        if (!r.ok)
+        {
+            _updStatus.Text = Loc.T("Не удалось проверить: ", "Check failed: ") + r.error;
+            return;
+        }
+        if (r.hasUpdate)
+        {
+            _updUrl = r.url;
+            _updStatus.ForeColor = TextCol;
+            _updStatus.Text = Loc.T("Доступна версия ", "Update available: ") + "v" + r.latest;
+            _updDownload.Visible = true;
+        }
+        else
+        {
+            _updStatus.Text = Loc.T("Установлена последняя версия.", "You have the latest version.");
+        }
+    }
+
+    private void OpenUpdate()
+    {
+        if (string.IsNullOrEmpty(_updUrl)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_updUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Browser launch is best effort.
+        }
     }
 }
 

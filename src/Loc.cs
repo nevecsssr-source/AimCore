@@ -14,18 +14,16 @@ static class Loc
 }
 
 // Показывается один раз при первом запуске, до появления окна и трея; выбор хранится в config.ini.
-sealed class LanguageDialog : Form
+sealed class LanguageDialog : BorderlessForm
 {
     public string SelectedLanguage { get; private set; } = Loc.Russian;
 
     public LanguageDialog()
     {
         Text = "AimCore";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Resizable = false;
         StartPosition = FormStartPosition.CenterScreen;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ControlBox = false;
+        ShowInTaskbar = false;
         ClientSize = new Size(380, 190);
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
@@ -54,6 +52,7 @@ sealed class LanguageDialog : Form
         Controls.Add(ru);
         Controls.Add(en);
         Theme.Apply(this);
+        WindowChrome.Attach(this, "AimCore", false, false, false);
     }
 
     private void Pick(string lang)

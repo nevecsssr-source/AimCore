@@ -353,8 +353,10 @@ sealed class OverlayController : IDisposable
     private bool _switchWasDown;
     private float _lastAngle = float.NaN;
     private bool _force = true;
+    private string _lastExe = "";
 
     public event Action NextSightRequested;
+    public event Action<string> ProfileSightRequested;
 
     public OverlayController()
     {
@@ -486,6 +488,21 @@ sealed class OverlayController : IDisposable
             _blocked = blocked;
             Update();
         }
+        if (exe != _lastExe)
+        {
+            _lastExe = exe;
+            if (exe.Length > 0 && exe != "aimcore.exe")
+            {
+                var profile = AppConfig.Profiles.FirstOrDefault(p => string.Equals(p.Process, exe, StringComparison.OrdinalIgnoreCase));
+                if (profile != null) ProfileSightRequested?.Invoke(profile.SightFile);
+            }
+        }
+    }
+
+    public void RefreshProfiles()
+    {
+        _lastExe = "";
+        CheckForeground();
     }
 
     private static string ForegroundExe()

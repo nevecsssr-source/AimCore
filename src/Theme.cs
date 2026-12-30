@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 
 namespace AimCore;
 
@@ -30,6 +31,23 @@ static class Theme
     });
 
     public static Font Display(float size, FontStyle style = FontStyle.Bold) => new(DisplayFamily.Value, size, style);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] private static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
+
+    // Modern dark Explorer-style scrollbars for the remaining AutoScroll panels and list boxes.
+    public static void ApplyModernScroll(Control root)
+    {
+        void Apply(Control c)
+        {
+            if ((c is ScrollableControl sc && sc.AutoScroll) || c is ListBox || c is ComboBox)
+            {
+                if (c.IsHandleCreated) SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
+                else c.HandleCreated += (_, _) => SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
+            }
+            foreach (Control ch in c.Controls) Apply(ch);
+        }
+        Apply(root);
+    }
 
     public static void Apply(Control root)
     {
@@ -119,6 +137,22 @@ static class Theme
         return p;
     }
 
+    public static Color Blend(Color a, Color b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return Color.FromArgb(
+            (int)Math.Round(a.A + (b.A - a.A) * t),
+            (int)Math.Round(a.R + (b.R - a.R) * t),
+            (int)Math.Round(a.G + (b.G - a.G) * t),
+            (int)Math.Round(a.B + (b.B - a.B) * t));
+    }
+
+    public static float EaseOut(float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return 1f - (1f - t) * (1f - t) * (1f - t);
+    }
+
     public static int MeasureSpaced(Graphics g, string text, Font font, int spacing)
     {
         int w = 0;
@@ -141,7 +175,7 @@ static class Theme
     }
 }
 
-// owner-drawn because dark mode draws a 1px outline around stock flat buttons
+// owner-drawn because dark mode draws a 1px outline around stock flat buttons; hover fades smoothly
 sealed class FlatButton : Button
 {
     public int Radius = 10;
@@ -152,8 +186,10 @@ sealed class FlatButton : Button
     public bool Pill;
     public ContentAlignment ContentAlign = ContentAlignment.MiddleCenter;
     public Padding TextPadding = Padding.Empty;
-    private bool _hover;
     private bool _down;
+    private bool _hoverTarget;
+    private float _hoverAmount;
+    private System.Windows.Forms.Timer _anim;
 
     public FlatButton()
     {
@@ -162,11 +198,45 @@ sealed class FlatButton : Button
         ForeColor = Theme.Text;
     }
 
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseEnter(EventArgs e) { _hoverTarget = true; StartAnim(); Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hoverTarget = false; _down = false; StartAnim(); Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); } base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
-    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnEnabledChanged(EventArgs e) { if (!Enabled) { _hoverTarget = false; _down = false; } Invalidate(); base.OnEnabledChanged(e); }
+
+    private void StartAnim()
+    {
+        if (_anim == null)
+        {
+            _anim = new System.Windows.Forms.Timer { Interval = 15 };
+            _anim.Tick += (_, _) => TickAnim();
+        }
+        if (!_anim.Enabled) _anim.Start();
+    }
+
+    private void TickAnim()
+    {
+        float target = _hoverTarget ? 1f : 0f;
+        float step = 0.18f;
+        if (_hoverAmount < target) _hoverAmount = Math.Min(target, _hoverAmount + step);
+        else if (_hoverAmount > target) _hoverAmount = Math.Max(target, _hoverAmount - step);
+        if (Math.Abs(_hoverAmount - target) < 0.001f)
+        {
+            _hoverAmount = target;
+            _anim?.Stop();
+        }
+        Invalidate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _anim?.Stop();
+            _anim?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -177,17 +247,19 @@ sealed class FlatButton : Button
         using var path = Theme.RoundRect(rect, Pill ? Height / 2 : Math.Min(Radius, Math.Min(Width, Height) / 2));
         bool accent = Selected || Tag as string == "accent";
         bool active = Enabled;
+        float hoverT = Theme.EaseOut(_hoverAmount);
         Color normal = !active && accent ? Theme.Control : accent ? Theme.Accent : BackColor;
         Color hover = !active ? normal : accent ? Theme.AccentHover : HoverColor.IsEmpty ? ControlPaint.Light(BackColor, 0.22f) : HoverColor;
         Color down = !active ? normal : accent ? Theme.AccentDown : DownColor.IsEmpty ? ControlPaint.Dark(BackColor, 0.08f) : DownColor;
-        using var fill = new SolidBrush(_down ? down : _hover ? hover : normal);
+        Color fillColor = _down ? down : Theme.Blend(normal, hover, hoverT);
+        using var fill = new SolidBrush(fillColor);
         g.FillPath(fill, path);
         bool swatch = Tag is Color;
         if (ShowBorder && (!accent || !active))
         {
             Color border = !active ? Color.FromArgb(28, 28, 32)
-                : swatch ? (_hover ? Color.White : Color.FromArgb(90, 255, 255, 255))
-                : _hover ? Theme.BorderHover : Theme.Border;
+                : swatch ? Theme.Blend(Color.FromArgb(90, 255, 255, 255), Color.White, hoverT)
+                : Theme.Blend(Theme.Border, Theme.BorderHover, hoverT);
             using var pen = new Pen(border, 1f);
             g.DrawPath(pen, path);
         }

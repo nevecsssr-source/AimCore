@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace AimCore;
 
@@ -25,6 +26,15 @@ sealed class WorkshopList : Control
     private int _expandedExtra;
     private bool _dragging;
     private int _dragGrab;
+    private bool _loading;
+    private float _phase;
+    private readonly System.Windows.Forms.Timer _anim = new() { Interval = 45 };
+    private readonly System.Windows.Forms.Timer _fx = new() { Interval = 15 };
+    private int _hoverAnimIndex = -1;
+    private float _hoverAmount;
+    private float _selProgress = 1f;
+    private sealed class TileCache { public Bitmap Thumb; public Bitmap Bitmap; }
+    private readonly Dictionary<string, TileCache> _tileCache = new();
 
     public Dictionary<string, Bitmap> Images;
     public HashSet<string> Library = new();
@@ -36,6 +46,120 @@ sealed class WorkshopList : Control
                  | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.StandardDoubleClick, true);
         BackColor = RowBack;
         TabStop = true;
+        _anim.Tick += (_, _) => { if (_loading) { _phase += 0.16f; Invalidate(); } };
+        _fx.Tick += (_, _) => TickFx();
+    }
+
+    private void StartFx()
+    {
+        if (!_fx.Enabled) _fx.Start();
+    }
+
+    private void TickFx()
+    {
+        bool active = false;
+        if (_hover == -1)
+        {
+            if (_hoverAmount > 0f)
+            {
+                _hoverAmount = Math.Max(0f, _hoverAmount - 0.16f);
+                active = true;
+            }
+            else
+            {
+                _hoverAnimIndex = -1;
+            }
+        }
+        else if (_hoverAnimIndex == _hover && _hoverAmount < 1f)
+        {
+            _hoverAmount = Math.Min(1f, _hoverAmount + 0.18f);
+            active = true;
+        }
+        if (_selProgress < 1f)
+        {
+            _selProgress = Math.Min(1f, _selProgress + 0.16f);
+            active = true;
+        }
+        if (!active) _fx.Stop();
+        Invalidate();
+    }
+
+    public void SetLoading(bool loading)
+    {
+        if (_loading == loading) return;
+        _loading = loading;
+        if (loading)
+        {
+            _anim.Start();
+        }
+        else
+        {
+            _anim.Stop();
+        }
+        Invalidate();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _anim.Stop();
+            _anim.Dispose();
+            _fx.Stop();
+            _fx.Dispose();
+            ClearTileCache();
+        }
+        base.Dispose(disposing);
+    }
+
+    private void ClearTileCache()
+    {
+        foreach (var c in _tileCache.Values) c.Bitmap.Dispose();
+        _tileCache.Clear();
+    }
+
+    // Tiles are pre-rendered once per size/thumbnail: per-frame animation only blits cached bitmaps.
+    private Bitmap GetTileBitmap(WorkshopItem it, int w, int h)
+    {
+        Bitmap thumb = null;
+        Images?.TryGetValue(it.Id, out thumb);
+        string key = it.Id + "|" + w + "x" + h;
+        if (_tileCache.TryGetValue(key, out var entry))
+        {
+            if (entry.Thumb == thumb && entry.Bitmap.Width == w && entry.Bitmap.Height == h) return entry.Bitmap;
+            entry.Bitmap.Dispose();
+            _tileCache.Remove(key);
+        }
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(bmp))
+        using (var path = Theme.RoundRect(new Rectangle(0, 0, w, h), 12))
+        {
+            var oldClip = g.Clip;
+            g.SetClip(path, CombineMode.Intersect);
+            using (var fill = new SolidBrush(ThumbBack)) g.FillRectangle(fill, 0, 0, w, h);
+            if (thumb != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(thumb, new Rectangle(0, 0, w, h));
+            }
+            int stripH = Math.Min(TitleStrip, h);
+            using (var sb = new SolidBrush(Color.FromArgb(205, 8, 8, 10)))
+                g.FillRectangle(sb, 0, h - stripH, w, stripH);
+            g.Clip = oldClip;
+            oldClip.Dispose();
+        }
+        _tileCache[key] = new TileCache { Thumb = thumb, Bitmap = bmp };
+        if (_tileCache.Count > 128)
+        {
+            var oldKeys = _tileCache.Keys.Where(k => k != key).Take(_tileCache.Count - 64).ToList();
+            foreach (var k in oldKeys)
+            {
+                _tileCache[k].Bitmap.Dispose();
+                _tileCache.Remove(k);
+            }
+        }
+        return bmp;
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -50,6 +174,8 @@ sealed class WorkshopList : Control
             if (value >= _items.Count) value = -1;
             if (_selected == value) return;
             _selected = value;
+            _selProgress = 0f;
+            StartFx();
             Invalidate();
             SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -59,6 +185,8 @@ sealed class WorkshopList : Control
 
     public void SetItems(IReadOnlyList<WorkshopItem> items)
     {
+        SetLoading(false);
+        ClearTileCache();
         _items.Clear();
         _items.AddRange(items);
         _selected = -1;
@@ -186,18 +314,33 @@ sealed class WorkshopList : Control
         return new Rectangle(ClientSize.Width - ScrollbarWidth + 2, y, ScrollbarWidth - 4, th);
     }
 
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        ClearTileCache();
+        _scroll = Math.Clamp(_scroll, 0, MaxScroll);
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.Clear(RowBack);
         int cols = Columns;
         int cell = CellSize;
+        var clip = e.ClipRectangle;
+        if (_loading)
+        {
+            DrawSkeleton(g, cols, cell, clip);
+            return;
+        }
         int expRow = ExpandedRow;
         int viewH = ClientSize.Height;
         int y = -_scroll;
         for (int r = 0; r < RowCount && y < viewH; r++)
         {
-            if (y + cell > 0) DrawTileRow(g, r, y, cols, cell);
+            if (y + cell > 0 && new Rectangle(0, y, ClientSize.Width, cell).IntersectsWith(clip))
+                DrawTileRow(g, r, y, cols, cell, clip);
             y += cell + (r == expRow ? _expandedExtra : 0);
         }
         if (MaxScroll > 0)
@@ -210,7 +353,33 @@ sealed class WorkshopList : Control
         }
     }
 
-    private void DrawTileRow(Graphics g, int row, int rowTop, int cols, int cell)
+    private void DrawSkeleton(Graphics g, int cols, int cell, Rectangle clip)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int side = cell - TileGap;
+        int rows = Math.Max(1, (ClientSize.Height + cell - 1) / Math.Max(1, cell));
+        for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+        {
+            var tile = new Rectangle(c * cell + TileGap / 2, r * cell + TileGap / 2, side, side);
+            if (tile.Y > ClientSize.Height || !tile.IntersectsWith(clip)) continue;
+            float wave = (float)(Math.Sin(_phase + (r + c) * 0.6) * 0.5 + 0.5);
+            Color fillColor = Color.FromArgb(
+                (int)(12 + 13 * wave),
+                (int)(12 + 13 * wave),
+                (int)(15 + 15 * wave));
+            using var path = Theme.RoundRect(tile, 12);
+            using (var fill = new SolidBrush(fillColor)) g.FillPath(fill, path);
+            using (var border = new Pen(Theme.Border, 1f)) g.DrawPath(border, path);
+            var bar = new Rectangle(tile.X + 10, tile.Bottom - 18, (int)(tile.Width * 0.55f), 6);
+            using var barPath = Theme.RoundRect(bar, 3);
+            using var barBrush = new SolidBrush(Color.FromArgb((int)(30 + 18 * wave), 255, 255, 255));
+            g.FillPath(barBrush, barPath);
+        }
+        g.SmoothingMode = SmoothingMode.None;
+    }
+
+    private void DrawTileRow(Graphics g, int row, int rowTop, int cols, int cell, Rectangle clip)
     {
         int side = cell - TileGap;
         for (int c = 0; c < cols; c++)
@@ -219,7 +388,7 @@ sealed class WorkshopList : Control
             if (index >= _items.Count) break;
             var cellRect = new Rectangle(c * cell, rowTop, cell, cell);
             var tileRect = new Rectangle(cellRect.X + TileGap / 2, rowTop + TileGap / 2, side, side);
-            DrawTile(g, tileRect, index);
+            if (tileRect.IntersectsWith(clip)) DrawTile(g, tileRect, index);
         }
     }
 
@@ -227,29 +396,27 @@ sealed class WorkshopList : Control
     {
         var it = _items[index];
         bool selected = index == _selected;
-        bool hover = index == _hover && !selected;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float hoverT = index == _hoverAnimIndex ? Theme.EaseOut(_hoverAmount) : 0f;
+        float selT = selected ? Theme.EaseOut(_selProgress) : 0f;
         using var tilePath = Theme.RoundRect(tileRect, 12);
-        using (var ph = new SolidBrush(ThumbBack)) g.FillPath(ph, tilePath);
-        var oldClip = g.Clip;
-        g.SetClip(tilePath, CombineMode.Intersect);
-        if (Images != null && Images.TryGetValue(it.Id, out var thumb))
-        {
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(thumb, tileRect);
-        }
+        var cached = GetTileBitmap(it, tileRect.Width, tileRect.Height);
+        g.DrawImageUnscaled(cached, tileRect.X, tileRect.Y);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
         int stripH = Math.Min(TitleStrip, tileRect.Height);
         var strip = new Rectangle(tileRect.X, tileRect.Bottom - stripH, tileRect.Width, stripH);
-        using (var sb = new SolidBrush(Color.FromArgb(205, 8, 8, 10)))
-            g.FillRectangle(sb, strip);
         string title = (Library.Contains(it.Id) ? "✓ " : "") + (it.Title.Length > 0 ? it.Title : Loc.T("Без названия", "Untitled"));
         TextRenderer.DrawText(g, title, Font, new Rectangle(strip.X + 8, strip.Y, Math.Max(0, strip.Width - 16), strip.Height),
             selected ? Color.White : Theme.Text,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        g.Clip = oldClip;
-        oldClip.Dispose();
-        using var border = new Pen(selected ? Color.White : hover ? Theme.BorderHover : LineCol, selected ? 1.6f : 1f);
+        if (selected && selT < 1f)
+        {
+            using var flash = new SolidBrush(Color.FromArgb((int)(34 * (1f - selT)), 255, 255, 255));
+            g.FillPath(flash, tilePath);
+        }
+        Color borderColor = selected
+            ? Theme.Blend(Color.FromArgb(150, 255, 255, 255), Color.White, selT)
+            : Theme.Blend(LineCol, Theme.BorderHover, hoverT);
+        using var border = new Pen(borderColor, selected ? 1.6f : 1f);
         g.DrawPath(border, tilePath);
         g.SmoothingMode = SmoothingMode.None;
     }
@@ -292,7 +459,13 @@ sealed class WorkshopList : Control
         int idx = ItemIndexAt(e.Location);
         if (idx == _hover) return;
         _hover = idx;
+        if (idx >= 0)
+        {
+            _hoverAnimIndex = idx;
+            _hoverAmount = 0f;
+        }
         Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
+        StartFx();
         Invalidate();
     }
 
@@ -302,6 +475,7 @@ sealed class WorkshopList : Control
         if (_hover == -1) return;
         _hover = -1;
         Cursor = Cursors.Default;
+        StartFx();
         Invalidate();
     }
 

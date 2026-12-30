@@ -53,6 +53,7 @@ sealed class TrayContext : ApplicationContext
             ContextMenuStrip = _menu
         };
         _tray.DoubleClick += (_, _) => ShowForm();
+        _menu.Opening += (_, _) => BuildMenuItems();
         AttachForm(new MainForm(_overlay, 0));
         _overlay.SetSwitchKeys(AppConfig.SwitchKeys);
 
@@ -73,6 +74,7 @@ sealed class TrayContext : ApplicationContext
     {
         _form = form;
         _overlay.NextSightRequested += form.SelectNextSight;
+        _overlay.ProfileSightRequested += form.ApplyProfileSight;
         form.LanguageChanged += (_, _) => ReloadForLanguage();
         form.FormClosing += (_, e) =>
         {
@@ -93,9 +95,31 @@ sealed class TrayContext : ApplicationContext
             }
         };
 
+        BuildMenuItems();
+    }
+
+    private void BuildMenuItems()
+    {
         _menu.Items.Clear();
         _menu.Items.Add(Loc.T("Открыть настройки", "Open settings"), null, (_, _) => ShowForm());
         _menu.Items.Add(Loc.T("Показать / скрыть прицел", "Show / hide crosshair"), null, (_, _) => _overlay.ToggleVisible());
+        var favorites = SightStore.LoadAll().Where(s => s.Settings.Favorite).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (favorites.Count > 0)
+        {
+            var pick = new ToolStripMenuItem(Loc.T("Избранные прицелы", "Favorite crosshairs"));
+            string current = _form?.CurrentSightFile;
+            foreach (var s in favorites)
+            {
+                string path = s.PngPath;
+                var item = new ToolStripMenuItem(s.Name)
+                {
+                    Checked = string.Equals(Path.GetFileName(path), current, StringComparison.OrdinalIgnoreCase)
+                };
+                item.Click += (_, _) => _form?.SelectSight(path);
+                pick.DropDownItems.Add(item);
+            }
+            _menu.Items.Add(pick);
+        }
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Loc.T("Выход", "Exit"), null, (_, _) => Quit());
     }
@@ -106,6 +130,7 @@ sealed class TrayContext : ApplicationContext
         var old = _form;
         bool wasVisible = old.Visible;
         _overlay.NextSightRequested -= old.SelectNextSight;
+        _overlay.ProfileSightRequested -= old.ApplyProfileSight;
         Loc.Set(AppConfig.Language);
         AttachForm(new MainForm(_overlay, 2));
         old.Dispose();
@@ -231,6 +256,28 @@ static class SelfTest
             }
             log.Add("color code ok");
 
+            using (var off = new Bitmap(16, 16))
+            {
+                using (var g = Graphics.FromImage(off))
+                {
+                    g.Clear(Color.Transparent);
+                    using var b = new SolidBrush(Color.White);
+                    g.FillRectangle(b, 11, 12, 2, 2);
+                }
+                using var centered = LibraryTools.CenterCrop(off);
+                if (centered == null || centered.Width != 2 || centered.GetPixel(0, 0).A < 200)
+                    throw new Exception("center crop failed");
+            }
+            var rel = Updates.ParseRelease("{\"tag_name\":\"AimCore_v9.9.9\",\"html_url\":\"https://example.invalid\"}");
+            if (rel.Parts == null || rel.Parts[0] != 9 || !Updates.IsNewer(rel.Parts, AppInfo.VersionParts) || Updates.IsNewer(AppInfo.VersionParts, rel.Parts))
+                throw new Exception("update version parse failed");
+            string zipTest = Path.Combine(AppConfig.DataDir, "selftest-lib.zip");
+            int exported = LibraryTools.ExportLibrary(zipTest);
+            int imported = LibraryTools.ImportLibrary(zipTest);
+            File.Delete(zipTest);
+            if (exported < 1 || imported != exported) throw new Exception("library zip roundtrip failed");
+            log.Add("library/update helpers ok");
+
             var num = new NumBox(0, 100, 20, 5);
             num.StepUp();
             if (num.Value != 25) throw new Exception("numbox step up failed");
@@ -313,6 +360,16 @@ static class SelfTest
             AppConfig.Language = originalLanguage;
             AppConfig.Save();
             log.Add("config roundtrip ok");
+
+            var originalProfiles = AppConfig.Profiles.ToList();
+            AppConfig.SetProfile("selftest.exe", "cross-dot.png");
+            AppConfig.Save();
+            AppConfig.Load();
+            bool profileOk = AppConfig.Profiles.Any(p => p.Process == "selftest.exe" && p.SightFile == "cross-dot.png");
+            AppConfig.Profiles = originalProfiles;
+            AppConfig.Save();
+            if (!profileOk) throw new Exception("profile roundtrip failed");
+            log.Add("profiles ok");
 
             File.WriteAllText(logPath, "SELFTEST OK\n" + string.Join('\n', log) + "\n");
         }

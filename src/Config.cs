@@ -45,12 +45,26 @@ sealed class IniFile
     }
 }
 
+static class AppInfo
+{
+    public const string Version = "1.3.0";
+    public static readonly int[] VersionParts = { 1, 3, 0 };
+}
+
+sealed class GameProfile
+{
+    public string Process = "";
+    public string SightFile = "";
+    public string SightName => Path.GetFileNameWithoutExtension(SightFile);
+}
+
 static class AppConfig
 {
     public static string DataDir => Path.Combine(AppContext.BaseDirectory, "data");
     public static string ConfigPath => Path.Combine(DataDir, "config.ini");
     public static string BlacklistPath => Path.Combine(DataDir, "blacklist.txt");
     public static string WhitelistPath => Path.Combine(DataDir, "whitelist.txt");
+    public static string ProfilesPath => Path.Combine(DataDir, "profiles.txt");
 
     public static bool Autostart;
     public static bool StartMinimized;
@@ -64,6 +78,12 @@ static class AppConfig
     public static int[] SwitchKeys = Array.Empty<int>();
     public static List<string> Blacklist = new();
     public static List<string> Whitelist = new();
+    public static List<GameProfile> Profiles = new();
+    public static int WindowX = int.MinValue;
+    public static int WindowY = int.MinValue;
+    public static int WindowW;
+    public static int WindowH;
+    public static bool WindowMaximized;
 
     private static readonly string[] DefaultBlacklist =
     {
@@ -90,8 +110,14 @@ static class AppConfig
             SightSplitRatio = split;
         SightName = ini.Get("sight.name", "cross-dot.png");
         SwitchKeys = ParseKeys(ini.Get("hotkey.switch", ""));
+        WindowX = ini.GetInt("ui.window_x", int.MinValue);
+        WindowY = ini.GetInt("ui.window_y", int.MinValue);
+        WindowW = ini.GetInt("ui.window_w", 0);
+        WindowH = ini.GetInt("ui.window_h", 0);
+        WindowMaximized = ini.GetBool("ui.window_max", false);
         Blacklist = ReadList(BlacklistPath, DefaultBlacklist);
         Whitelist = ReadList(WhitelistPath, Array.Empty<string>());
+        Profiles = LoadProfiles();
     }
 
     public static void Save()
@@ -107,9 +133,56 @@ static class AppConfig
         ini.Set("ui.sight_split", SightSplitRatio.ToString("0.###", CultureInfo.InvariantCulture));
         ini.Set("sight.name", SightName);
         ini.Set("hotkey.switch", string.Join(",", SwitchKeys));
+        ini.Set("ui.window_x", WindowX);
+        ini.Set("ui.window_y", WindowY);
+        ini.Set("ui.window_w", WindowW);
+        ini.Set("ui.window_h", WindowH);
+        ini.Set("ui.window_max", WindowMaximized);
         ini.Save(ConfigPath);
         File.WriteAllLines(BlacklistPath, Blacklist);
         File.WriteAllLines(WhitelistPath, Whitelist);
+        SaveProfiles();
+    }
+
+    private static List<GameProfile> LoadProfiles()
+    {
+        var list = new List<GameProfile>();
+        if (!File.Exists(ProfilesPath)) return list;
+        foreach (var raw in File.ReadAllLines(ProfilesPath))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
+            int eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+            string proc = line[..eq].Trim().ToLowerInvariant();
+            string sight = line[(eq + 1)..].Trim();
+            if (proc.Length == 0 || sight.Length == 0) continue;
+            if (!proc.EndsWith(".exe")) proc += ".exe";
+            if (!sight.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) sight += ".png";
+            list.RemoveAll(p => string.Equals(p.Process, proc, StringComparison.OrdinalIgnoreCase));
+            list.Add(new GameProfile { Process = proc, SightFile = sight });
+        }
+        return list;
+    }
+
+    private static void SaveProfiles()
+    {
+        var lines = Profiles
+            .Where(p => p.Process.Length > 0 && p.SightFile.Length > 0)
+            .Select(p => p.Process + "=" + p.SightFile);
+        File.WriteAllLines(ProfilesPath, lines);
+    }
+
+    public static void SetProfile(string process, string sightFile)
+    {
+        process = (process ?? "").Trim().ToLowerInvariant();
+        if (process.Length == 0) return;
+        if (!process.EndsWith(".exe")) process += ".exe";
+        sightFile = Path.GetFileName((sightFile ?? "").Trim());
+        if (sightFile.Length == 0) return;
+        if (!sightFile.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) sightFile += ".png";
+        Profiles.RemoveAll(p => string.Equals(p.Process, process, StringComparison.OrdinalIgnoreCase));
+        Profiles.Add(new GameProfile { Process = process, SightFile = sightFile });
     }
 
     public static void ApplyAutostart()

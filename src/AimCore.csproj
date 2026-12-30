@@ -8,6 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>AimCore</AssemblyName>
     <RootNamespace>AimCore</RootNamespace>
+    <Version>1.3.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <InvariantGlobalization>false</InvariantGlobalization>
     <CodePage>65001</CodePage>
